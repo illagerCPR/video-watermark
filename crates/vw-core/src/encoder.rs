@@ -497,7 +497,9 @@ fn run_pipelined(
     let worker_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let (read_error, cancelled, writer_result) = thread::scope(|scope| {
-        let writer_handle = scope.spawn(|| -> (u64, Option<String>) {
+        // `move` 让写线程**拥有**接收端：取消/出错提前退出时接收端随之释放，
+        // 否则队列满时 worker 会永久阻塞在 send 上（scope 收尾死锁）。
+        let writer_handle = scope.spawn(move || -> (u64, Option<String>) {
             trace!("writer: thread start");
             let mut pending: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
             let mut next = 0u64;
