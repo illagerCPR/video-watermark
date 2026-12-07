@@ -245,11 +245,11 @@ fn to_bool(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(flag) => Some(*flag),
         Value::Number(number) => Some(number.as_f64().is_some_and(|v| v != 0.0)),
-        Value::String(text) => match text.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => Some(true),
-            "0" | "false" | "no" | "off" | "" => Some(false),
-            _ => None,
-        },
+        // 旧版对字符串只认白名单，其余一律视为 false（不报错）。
+        Value::String(text) => Some(matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )),
         _ => None,
     }
 }
@@ -432,6 +432,10 @@ mod tests {
 
         let cfg =
             WatermarkConfig::from_json(r#"{"motion_rotate": "off"}"#).expect("off 应解析为 false");
+        assert!(!cfg.motion_rotate);
+        // 旧版对未识别的字符串一律按 false 处理。
+        let cfg =
+            WatermarkConfig::from_json(r#"{"motion_rotate": "2"}"#).expect("未知字符串按 false");
         assert!(!cfg.motion_rotate);
     }
 
