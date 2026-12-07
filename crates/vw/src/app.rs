@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! 模式分发与自检。
 //!
-//! M1 只提供版本、帮助与真实打包自检；M3/M6/M7 分别落地 CLI / TUI / GUI。
+//! 无参数启动 GUI；`--tui` 进入 TUI；其余参数走 CLI；`--selftest` 自检。
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,25 +18,9 @@ use vw_core::subproc;
 /// 无参数时对应 0.x 的"启动 GUI"；GUI 在 M7 落地，当前先打印帮助。
 pub fn run(args: &[String]) -> i32 {
     if args.is_empty() {
-        print_help();
-        return 0;
+        return crate::gui::run();
     }
     cli::run(args)
-}
-
-fn print_help() {
-    println!("视频水印工具 v{VERSION}（Rust 重写中）");
-    println!();
-    println!("用法：");
-    println!("  video-watermark                 启动图形界面（M7）");
-    println!("  video-watermark --tui           启动终端界面");
-    println!("  video-watermark --input <in> --output <out> [选项]   命令行处理");
-    println!("  video-watermark --selftest      打包自检（内置 ffmpeg + 编码链路）");
-    println!("  video-watermark --help          查看全部命令行参数");
-    println!();
-    println!("环境变量：");
-    println!("  VIDEO_WATERMARK_FFMPEG=<路径|internal>   指定 ffmpeg 二进制");
-    println!("  VIDEO_WATERMARK_FFBIN_DEBUG=1            输出 ffmpeg 解析决策日志");
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M1–M6 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码，批量，TUI），M7 待开始
+> 状态：M1–M7 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码，批量，TUI，GUI），M8 待开始
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -83,7 +83,7 @@ docs/            # 架构、发布等开发者文档
 | M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ✅ |
 | M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ✅ |
 | M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ✅ |
-| M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ⬜ |
+| M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ✅ |
 | M8 | 双平台打包、AppImage、自动 Release、文档 | CI 绿；`v1.0.0` 发布且 HEAD==tag | ⬜ |
 
 ## 6.1 M1 落地要点
@@ -230,6 +230,35 @@ docs/            # 架构、发布等开发者文档
 - Windows 实机：交互式终端验证需在 Windows 上人工执行（CI 只覆盖 TestBackend
   与非交互退出路径），留待 M8 打包前后确认。
 
+## 6.7 M7 落地要点
+
+- 依赖：`eframe 0.32`（0.38 需 rustc 1.95；0.32 是 MSRV 1.85 可用的最新稳定
+  线），GUI 用其 re-export 的 egui；Windows 原生文件对话框用 `rfd 0.17`（仅
+  Windows），其它平台用内置 `FilePicker`（逻辑与界面解耦，可 headless 测试）。
+- 结构：`crates/vw/src/gui/`
+  - `settings`：`gui.json`（平台配置目录）持久化 ffmpeg 来源（自动 / 内置 /
+    自定义）、最近输出与批量目录、窗口大小；文件损坏回默认，自定义路径要求
+    可执行。
+  - `file_dialog`：`FilePicker` 状态机（目录优先排序、扩展名过滤、上一级、
+    手填路径、打开 / 保存 / 目录三种模式）。
+  - `app`：`GuiApp` 状态机 + egui 界面。左栏分区参数（视频文件、水印来源、
+    文字 / 图片样式、模式与平铺 / 移动参数、时间范围、输出与编码）；右栏
+    预览画布（egui 纹理）+ 进度 + 生成 / 批量；顶部 ffmpeg 状态与设置 / 检测
+    按钮；底部状态栏；批量窗口（列表、输出目录、格式、并行数、双层进度、
+    日志）；设置窗口（ffmpeg 来源 + 硬件检测结果）。
+  - 复用：表单与校验直接复用 TUI 的 `FormState`，批量复用 M5 的
+    `batch::run_batch`；导出 / 预览 / 批量 / 检测都在后台线程 + crossbeam
+    通道回传，UI 非阻塞。
+- 中文字体：启动时从系统字体（`fontdb`）取可用中文字体注入 egui，找不到时
+  回退 egui 默认字体（可能缺字）。
+- 验证：46 个 `vw` 单元测试（含 11 个 GUI headless：`egui::Context::run`
+  驱动真实 UI、设置 / 批量 / 预览 / 导出 / 取消 / 检测、文件选择与字体安装）
+  + 9 个 CLI 集成 + 93 库单测 + 既有 M1~M6 端到端；另在 Xvfb + 软件 GL
+  （`LIBGL_ALWAYS_SOFTWARE=1`）下实测窗口渲染、中文显示与占位提示。
+- Linux / WSL2 已知限制：GUI 需要 OpenGL/EGL。本机 WSLg 的 EGL 初始化失败
+  （`egl: failed to create dri2 screen`），用 `Xvfb + 软件 GL` 验证；真实桌面
+  （Windows / 带 GPU 的 Linux）留待 M8 打包前后人工确认。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
@@ -245,7 +274,7 @@ docs/            # 架构、发布等开发者文档
 |---|---|
 | 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节。M2 实测：同参数下墨迹包围盒一致，IoU 0.6~0.8（hinting/滤波差异） |
 | egui 中文输入法/字体 | M7 开始时做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
-| Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 不依赖真实窗口 |
+| Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 只跑 headless（`egui::Context::run`）；本机验证用 Xvfb + `LIBGL_ALWAYS_SOFTWARE=1`（WSLg 的 EGL 不可用） |
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩后约 69MB，release 单文件约 71MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM；即使压缩后，常量与引擎同 crate 仍会峰值 8GB+，故放入独立 `vw-ffmpeg-data` crate 并关闭 release 优化（实测峰值 0.42GB）；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | TUI 在 Windows 真实终端的交互 | 与 Linux 共用 ratatui/crossterm 代码；CI 覆盖 TestBackend 与非交互退出；M8 打包前后请用户在 Windows 终端实测 |

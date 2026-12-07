@@ -29,7 +29,11 @@
 - M6 ✅ TUI（ratatui 0.29）：表单全字段 + 校验、JSON 预览、帧/轨迹预览、
   导出（进度/取消）、批量（双层进度/取消）、硬件检测、配置保存加载；22 个
   TestBackend 用例覆盖全流程，真实伪终端冒烟通过。Windows 实机待 M8 前人工确认。
-- M7–M8 ⬜ 见计划文件。实现中如与计划偏离，先更新计划再改代码。
+- M7 ✅ GUI（eframe 0.32）：设置持久化（ffmpeg 来源 / 最近目录 / 窗口大小）、
+  主窗参数面板 + 预览纹理、导出进度 / 取消、批量窗口、硬件检测；复用 TUI 的
+  `FormState` 与 M5 的 `batch`；11 个 headless GUI 用例 + Xvfb 软件 GL 实测渲染。
+  Windows 实机待 M8 打包前后人工确认。
+- M8 ⬜ 见计划文件。实现中如与计划偏离，先更新计划再改代码。
 
 ## 环境与工具链
 
@@ -86,6 +90,7 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG 等）
 - **ffmpeg 内嵌**：构建时下载固定版本并校验 sha256，运行时解包到缓存目录；不要在运行时联网下载。
 - **egui 中文字体**：GUI 必须自带 OFL 中文字体子集或在启动时从系统字体加载，否则界面中文显示为方块。
 - **ratatui 锁 0.29**：0.30 要求 rustc 1.88，超出 workspace `rust-version = 1.85`；升级 MSRV 时再一并升。TUI 测试用 `TestBackend`，不要依赖真实终端。
+- **eframe 锁 0.32**：0.38 要求 rustc 1.95；GUI 测试用 `egui::Context::run`（不需要窗口）。Linux GUI 需要 OpenGL/EGL，本机 WSLg 的 EGL 初始化会失败，验证用 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1`。
 
 ## 验证要求
 

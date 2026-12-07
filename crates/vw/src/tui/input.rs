@@ -45,6 +45,11 @@ impl TextInput {
         &self.value
     }
 
+    /// 直接编辑字符串（GUI 绑定 egui TextEdit 用；光标状态不参与）。
+    pub fn value_mut(&mut self) -> &mut String {
+        &mut self.value
+    }
+
     pub fn set_value(&mut self, value: impl Into<String>) {
         self.value = value.into();
         self.cursor = self.char_count();

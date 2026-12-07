@@ -59,6 +59,8 @@ fontdb = "0.24.0"
 clap = { version = "4.6.10", features = ["derive"] }
 # 终端界面（TUI）：0.30 需要 rustc 1.88，超出本仓库 rust-version 1.85，先锁 0.29
 ratatui = "0.29"
+# 图形界面（GUI）：eframe 0.38 需 rustc 1.95，0.32 是 MSRV 1.85 可用的最新稳定线
+eframe = "0.32"
 # 并行帧流水线的有界通道（背压）
 crossbeam-channel = "0.5.17"
 # Windows 控制台附加、隐藏子进程窗口、终止子进程
