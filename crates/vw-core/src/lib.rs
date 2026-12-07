@@ -22,6 +22,7 @@ pub mod config;
 pub mod encoder;
 pub mod ffbin;
 pub mod font;
+pub mod hwaccel;
 pub mod preview;
 pub mod probe;
 pub mod render;

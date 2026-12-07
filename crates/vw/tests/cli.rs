@@ -204,20 +204,36 @@ fn invalid_set_values_exit_with_one() {
 }
 
 #[test]
-fn explicit_unimplemented_hw_encoder_is_rejected() {
-    if ffmpeg_ready().is_none() {
+fn explicit_unavailable_hw_encoder_is_reported() {
+    let Some(ffmpeg) = ffmpeg_ready() else {
+        return;
+    };
+    if !font_ready() {
+        eprintln!("跳过：系统没有可用字体");
         return;
     }
-    let output = run(&[
+    let dir = TempDir::new("hw_reject");
+    let input = sample_video(&ffmpeg, &dir);
+    let output = dir.path().join("hw.mp4");
+    // d3d12va 只支持 HEVC：请求 H.264 必然不可用，与机器有没有 GPU 无关。
+    let result = run(&[
         "--input",
-        "in.mp4",
+        input.to_str().unwrap(),
         "--output",
-        "out.mp4",
+        output.to_str().unwrap(),
         "--hw-encoder",
-        "nvenc",
+        "d3d12va",
+        "--hw-codec",
+        "h264",
+        "--no-hw-decode",
     ]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("M4"));
+    assert_eq!(result.status.code(), Some(1), "stderr={}", stderr(&result));
+    let text = stderr(&result);
+    assert!(
+        text.contains("Microsoft D3D12VA 硬件编码器不可用"),
+        "错误应说明具体编码器：{text}"
+    );
+    assert!(!output.exists(), "失败时不应留下输出文件");
 }
 
 #[test]

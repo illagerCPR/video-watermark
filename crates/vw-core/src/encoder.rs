@@ -28,6 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::bounded;
 
+use crate::hwaccel;
 use crate::probe::{self, ProbeError};
 use crate::subproc::{self, CancelToken, ChildRegistration};
 
@@ -51,6 +52,10 @@ pub struct EncodeSettings {
     pub out_fps: Option<f64>,
     /// 是否尝试硬件解码（`-hwaccel auto`，失败自动回退软解）。
     pub hw_decode: bool,
+    /// 硬件编码器：`auto` / `none` / `nvenc` / `qsv` / `amf` / `d3d12va` / `mf`。
+    pub hw_encoder: String,
+    /// 硬件编码的视频编码：`h264` / `hevc`（仅硬件编码器生效）。
+    pub hw_codec: String,
     /// 输出缩放比例（1.0 = 原尺寸；结果对齐到偶数）。
     pub scale: f64,
     /// 帧流水线 worker 数：0 = 自动、1 = 串行、`N` = 指定。
@@ -65,6 +70,8 @@ impl Default for EncodeSettings {
             pix_fmt: "yuv420p".to_string(),
             out_fps: None,
             hw_decode: true,
+            hw_encoder: "auto".to_string(),
+            hw_codec: "h264".to_string(),
             scale: 1.0,
             parallel: 0,
         }
@@ -151,6 +158,8 @@ pub enum EncodeError {
     Write(String),
     #[error("编码失败：{0}")]
     Encoder(String),
+    #[error("{0}")]
+    HwAccel(String),
     #[error("帧处理失败：{0}")]
     Filter(String),
     #[error("音频合并失败：{0}")]
@@ -203,15 +212,37 @@ pub fn process(
         )));
     }
 
+    // 选择编码器：GPU 硬件编码 / libx264 回退（显式指定不可用则报错）。
+    let (codec, codec_params) = hwaccel::resolve_encode(
+        ffmpeg,
+        &settings.hw_encoder,
+        &settings.hw_codec,
+        settings.crf,
+        &settings.preset,
+        out_w,
+        out_h,
+        fps,
+    )
+    .map_err(EncodeError::HwAccel)?;
+
     let temp = create_temp_path(output)?;
-    let mut writer =
-        match RawFrameWriter::open(ffmpeg, &temp, out_w, out_h, fps, &settings, &cancel) {
-            Ok(writer) => writer,
-            Err(err) => {
-                let _ = fs::remove_file(&temp);
-                return Err(err);
-            }
-        };
+    let mut writer = match RawFrameWriter::open(
+        ffmpeg,
+        &temp,
+        out_w,
+        out_h,
+        fps,
+        &codec,
+        &codec_params,
+        &settings,
+        &cancel,
+    ) {
+        Ok(writer) => writer,
+        Err(err) => {
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
+    };
 
     let outcome = transcode(
         ffmpeg,
@@ -253,7 +284,7 @@ pub fn process(
                         width: out_w,
                         height: out_h,
                         fps,
-                        codec: "libx264".to_string(),
+                        codec,
                     })
                 }
                 Err(err) => {
@@ -703,8 +734,9 @@ impl RawFrameReader {
     ) -> Result<Self, EncodeError> {
         let mut cmd = subproc::command(ffmpeg);
         cmd.arg("-hide_banner").arg("-loglevel").arg("error");
-        if hw_decode {
-            cmd.arg("-hwaccel").arg("auto");
+        // `-hwaccel auto`（失败由 open_reader 回退软解）。
+        for param in hwaccel::build_decode_input_params(hw_decode) {
+            cmd.arg(param);
         }
         cmd.arg("-i")
             .arg(input)
@@ -834,12 +866,15 @@ struct RawFrameWriter {
 }
 
 impl RawFrameWriter {
+    #[allow(clippy::too_many_arguments)]
     fn open(
         ffmpeg: &Path,
         output: &Path,
         width: u32,
         height: u32,
         fps: f64,
+        codec: &str,
+        codec_params: &[String],
         settings: &EncodeSettings,
         cancel: &CancelToken,
     ) -> Result<Self, EncodeError> {
@@ -860,12 +895,12 @@ impl RawFrameWriter {
             .arg("-")
             .arg("-an")
             .arg("-c:v")
-            .arg("libx264")
-            .arg("-crf")
-            .arg(settings.crf.to_string())
-            .arg("-preset")
-            .arg(&settings.preset)
-            .arg("-pix_fmt")
+            .arg(codec);
+        // 软件编码是 `-crf/-preset`，硬件编码换成各自的等价参数（M4）。
+        for param in codec_params {
+            cmd.arg(param);
+        }
+        cmd.arg("-pix_fmt")
             .arg(&settings.pix_fmt)
             .arg(output)
             .stdin(Stdio::piped())
@@ -1028,20 +1063,27 @@ fn run_merge(
 }
 
 /// 同目录把临时文件移动到最终路径。
-///
-/// Unix 用 `rename`（原子覆盖）；Windows 用 `MoveFileExW(REPLACE_EXISTING)`，
-/// 避免"先删目标再改名"在失败时丢掉用户原有输出。
 fn move_into_place(temp: &Path, output: &Path) -> io::Result<()> {
     replace_file(temp, output)
 }
 
+/// 原子替换目标文件。
+///
+/// Unix 用 `rename`（原子覆盖）；Windows 用 `MoveFileExW(REPLACE_EXISTING)`，
+/// 避免"先删目标再改名"在失败时丢掉用户原有输出。
+///
+/// `pub(crate)`：硬件探测的磁盘缓存（`hwaccel`）也复用这套原子替换。
+pub(crate) fn replace_file(temp: &Path, output: &Path) -> io::Result<()> {
+    replace_file_impl(temp, output)
+}
+
 #[cfg(not(windows))]
-fn replace_file(temp: &Path, output: &Path) -> io::Result<()> {
+fn replace_file_impl(temp: &Path, output: &Path) -> io::Result<()> {
     fs::rename(temp, output)
 }
 
 #[cfg(windows)]
-fn replace_file(temp: &Path, output: &Path) -> io::Result<()> {
+fn replace_file_impl(temp: &Path, output: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,

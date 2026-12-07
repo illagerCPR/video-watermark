@@ -106,6 +106,7 @@ fn sample_roundtrip_preserves_audio() {
 
     let settings = EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..EncodeSettings::default()
     };
     let stats = encoder::process(
@@ -154,6 +155,7 @@ fn cancel_midway_stops_and_cleans_temp_files() {
     let cancel_from_callback = token.clone();
     let settings = EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..EncodeSettings::default()
     };
     let result = encoder::process(
@@ -197,6 +199,7 @@ fn cancelled_before_start_returns_immediately() {
     token.cancel();
     let settings = EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..EncodeSettings::default()
     };
     let result = encoder::process(
@@ -261,6 +264,7 @@ fn audio_copy_falls_back_to_aac_for_incompatible_container() {
 
     let settings = EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..EncodeSettings::default()
     };
     encoder::process(

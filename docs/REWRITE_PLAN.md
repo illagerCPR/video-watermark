@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M1–M3 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线），M4 待开始
+> 状态：M1–M4 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码），M5 待开始
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -80,7 +80,7 @@ docs/            # 架构、发布等开发者文档
 | M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ✅ |
 | M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ✅ |
 | M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ✅ |
-| M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ⬜ |
+| M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ✅ |
 | M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ⬜ |
 | M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ⬜ |
 | M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ⬜ |
@@ -153,6 +153,33 @@ docs/            # 架构、发布等开发者文档
   nvenc/qsv/amf/d3d12va/mf` 提示 M4（`auto/none` 走 CPU）；无参数时打印帮助，
   GUI 在 M7 落地。
 
+## 6.4 M4 落地要点
+
+- `vw-core::hwaccel`：移植 0.x `app/core/hwaccel.py`。
+  - 注册表 `nvenc / qsv / amf / d3d12va / mf`（各自支持的视频编码）；
+    `auto` 优先级 NVENC > QSV > AMF > D3D12VA > MF。
+  - `detect_encoders`：先解析 `ffmpeg -encoders` 过滤未编译的候选，再对每个
+    候选跑一次 0.4 秒、320x240 的实测编码（驱动/设备真的可用才算）；结果按
+    ffmpeg 二进制指纹（路径 + 大小 + 修改时间）缓存在
+    `config_dir/hw_encoders.json`（原子写、空结果不落盘，避免瞬时失败被
+    永久记住），进程内再加一层互斥缓存供并行批量复用。
+  - `resolve_encode`：CRF/预设到各编码器参数的映射（NVENC `-rc constqp -qp`
+    + p1~p7；QSV `-global_quality`；AMF `-rc cqp -qp_i/-qp_p`；D3D12VA
+    `-rc vbr -qp`；MF 按 CRF 估算码率）。`auto` 无可用硬件回退 libx264；
+    显式指定不可用则报错并列出当前可用项（**不静默回退**）；`none` 不探测。
+  - `build_decode_input_params`：`-hwaccel auto`（首帧失败仍回退软解）。
+- `vw-core::encoder`：`EncodeSettings` 增加 `hw_encoder` / `hw_codec`；写帧
+  子进程的 `-c:v` 与质量参数由解析结果注入（libx264 参数与旧版逐字一致），
+  `ProcessStats.codec` 返回真实编码器名。
+- `crates/vw/src/cli.rs`：显式硬件参数不再提示"未实现"，直接交给引擎；失败
+  退出码 1 并打印探测详情。`--selftest` 固定 `hw_encoder=none`，保证无 GPU
+  机器上结果一致。
+- 验证：87 个库单测（含参数映射、auto 回退、预设/CRF 边界、缓存往返与
+  解码器摘要）+ M1/M2/M3 端到端。本机 RTX 4050（WSL2）实测 `h264_nvenc` /
+  `hevc_nvenc` 编码、`auto` 选中 NVENC、`-hwaccel auto` 全链路成功且保留
+  音轨；QSV（无设备）与 `d3d12va + h264`（不支持该编码）均报错且不产生输出
+  文件。真实 GPU 用例由 `VW_TEST_GPU=1` 门控，CI 只跑无 GPU 路径。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
@@ -172,4 +199,4 @@ docs/            # 架构、发布等开发者文档
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩后约 69MB，release 单文件约 71MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM；即使压缩后，常量与引擎同 crate 仍会峰值 8GB+，故放入独立 `vw-ffmpeg-data` crate 并关闭 release 优化（实测峰值 0.42GB）；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |
-| M3 至 M4 之间 CLI 硬件参数不可用 | 显式 `--hw-encoder` 返回明确错误（不静默回退）；`auto/none` 始终可用，M4 接上映射后移除提示 |
+| 硬件编码器"名单有、设备没有" | 先 `-encoders` 名单过滤，再对每个候选做一次 0.4s 实测编码；结果按 ffmpeg 指纹缓存。`auto` 回退 libx264，显式指定不可用明确报错；真实 GPU 用例 `VW_TEST_GPU=1` 门控 |

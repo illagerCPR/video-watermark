@@ -19,11 +19,20 @@ video-watermark --input in.mp4 --output out.mp4 --text "机密文件" --angle 45
 video-watermark --input in.mp4 --output out.mp4 --image logo.png \
     --mode motion --trajectory circle --scale 0.5
 
+# 硬件编码：auto 自动挑选可用 GPU，也可显式指定 nvenc/qsv/amf 等
+video-watermark --input in.mp4 --output out.mp4 --text "机密文件" \
+    --hw-encoder auto --hw-codec hevc
+
 # 只查看最终配置
 video-watermark --print-config --mode tiled --set font_size=64
 
 # 打包自检
 video-watermark --selftest
 ```
+
+`--hw-encoder` 可选 `auto`（默认，自动挑选可用 GPU）、`none`（强制 CPU）或
+`nvenc` / `qsv` / `amf` / `d3d12va` / `mf`。没有可用硬件时 `auto` 自动回退
+libx264；显式指定的编码器不可用会直接报错（附当前可用列表）。硬件解码默认
+开启（`-hwaccel auto`，失败自动回退软件解码），可用 `--no-hw-decode` 关闭。
 
 全部参数见 `video-watermark --help`。

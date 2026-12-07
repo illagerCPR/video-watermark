@@ -141,9 +141,10 @@ fn run_pipeline(exe: &Path, sample: &Path, output: &Path) -> Result<(), String> 
         .map_err(|err| format!("生成样片失败：{err}"))?;
     let before = probe::probe(exe, sample).map_err(|err| format!("探测样片失败：{err}"))?;
 
-    // 自检不依赖 GPU：固定软件解码，保证无显卡机器上结果一致。
+    // 自检不依赖 GPU：固定软件解码 + CPU 编码，保证无显卡机器上结果一致。
     let settings = encoder::EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..encoder::EncodeSettings::default()
     };
     let options = ProcessOptions {

@@ -105,6 +105,7 @@ fn encode_with_filter(
     let mut options = ProcessOptions::new(ffmpeg, input, output);
     options.settings = EncodeSettings {
         hw_decode: false,
+        hw_encoder: "none".to_string(),
         ..EncodeSettings::default()
     };
     encoder::process(options, filter).expect("编码流程应成功")
@@ -215,6 +216,7 @@ fn serial_and_parallel_match_with_scale_motion_and_rotation() {
             scale: 0.5,
             parallel,
             hw_decode: false,
+            hw_encoder: "none".to_string(),
             ..EncodeSettings::default()
         };
         let filter = WatermarkFilter::new(&cfg, 160, 90).expect("水印过滤器");

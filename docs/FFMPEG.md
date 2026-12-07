@@ -84,6 +84,14 @@ scripts/fetch-ffmpeg.sh --platform all
 `VIDEO_WATERMARK_FFBIN_DEBUG=1` 时把决策过程追加到
 `<临时目录>/video_watermark_ffbin_debug.log`（沿用 0.x 文件名）。
 
+### 硬件编码器探测
+
+`-encoders` 只能说明二进制里编译了某编码器，不代表本机有对应设备，因此
+`crates/vw-core/src/hwaccel.rs` 会在名单过滤后再对每个候选做一次极短实测
+编码。结果按 ffmpeg 二进制指纹缓存在
+`config_dir/hw_encoders.json`（空结果不落盘）；`auto` 无可用硬件回退
+libx264，显式指定不可用则报错。真实 GPU 用例需 `VW_TEST_GPU=1`。
+
 ## 5. 相关环境变量
 
 | 变量 | 作用 |

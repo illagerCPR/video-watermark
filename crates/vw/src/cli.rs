@@ -182,18 +182,6 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
 
-    // 硬件参数在 M3 仅做校验：CPU 路径固定 libx264，真正的映射在 M4 落地。
-    if !matches!(cli.hw_encoder.as_str(), "auto" | "none") {
-        eprintln!(
-            "--hw-encoder {}：硬件编码将在 M4 提供，当前请使用 auto 或 none",
-            cli.hw_encoder
-        );
-        return 1;
-    }
-    if cli.hw_codec == "hevc" {
-        eprintln!("[提示] CPU 编码固定输出 H.264，--hw-codec 仅在硬件编码时生效");
-    }
-
     let meta = match probe::probe(&ffbin_info.exe, input) {
         Ok(meta) => meta,
         Err(err) => {
@@ -220,12 +208,16 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
+    // 硬件编码参数直接交给引擎解析：auto 探测失败回退 libx264，显式指定
+    // 不可用则在编码开始前报错（退出码 1，不静默回退）。
     let settings = EncodeSettings {
         crf: cli.crf,
         preset: cli.preset.clone(),
         scale: cli.scale,
         parallel: cli.parallel,
         hw_decode: !cli.no_hw_decode,
+        hw_encoder: cli.hw_encoder.clone(),
+        hw_codec: cli.hw_codec.clone(),
         ..EncodeSettings::default()
     };
     let progress = Box::new(|done: u64, total: u64| {
