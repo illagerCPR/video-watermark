@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -31,7 +31,7 @@ use vw_core::probe;
 use vw_core::subproc::CancelToken;
 
 use super::form::{self, ExportParams, Field, FormState};
-use super::input::TextInput;
+use super::input::{InputOutcome, TextInput};
 use super::preview::{self, HalfBlockImage};
 
 /// 屏幕。
@@ -70,6 +70,7 @@ pub struct ExportState {
     pub info: String,
     pub finished: Option<(bool, String)>,
     pub cancel_requested: bool,
+    started: Instant,
 }
 
 /// 批量屏焦点。
@@ -111,6 +112,9 @@ pub struct BatchState {
     pub frame_total: u64,
     pub log: Vec<String>,
     pub summary: Option<BatchSummary>,
+    /// 当前文件的帧进度速率起点（切换文件时重置）。
+    frame_started: Instant,
+    frame_index: Option<usize>,
     pub cfg: WatermarkConfig,
     pub params: ExportParams,
     pub ffmpeg: PathBuf,
@@ -133,6 +137,8 @@ impl BatchState {
             frame_total: 0,
             log: Vec::new(),
             summary: None,
+            frame_started: Instant::now(),
+            frame_index: None,
             cfg,
             params,
             ffmpeg,
@@ -313,6 +319,19 @@ impl TuiApp {
     }
 
     fn handle_main_key(&mut self, key: KeyEvent) {
+        // 多行文字框里上下键先移动文本光标，到边界才切换字段。
+        if matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && form::FIELDS[self.focus].kind() == form::FieldKind::MultilineText
+        {
+            let field = form::FIELDS[self.focus];
+            let consumed = self
+                .form
+                .input_mut(field)
+                .is_some_and(|input| matches!(input.handle_key(key), InputOutcome::Handled));
+            if consumed {
+                return;
+            }
+        }
         match key.code {
             KeyCode::F(4) => self.preview_json(),
             KeyCode::F(5) => self.start_preview(PreviewKind::FrameAndSketch),
@@ -324,9 +343,55 @@ impl TuiApp {
             KeyCode::BackTab => self.move_focus(-1),
             KeyCode::Up => self.move_focus(-1),
             KeyCode::Down => self.move_focus(1),
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(8),
-            KeyCode::PageDown => self.scroll += 8,
+            KeyCode::PageUp => self.move_focus(-5),
+            KeyCode::PageDown => self.move_focus(5),
             _ => self.handle_field_key(key),
+        }
+    }
+
+    /// 粘贴整段文本（终端开启 bracketed paste 后由 `Event::Paste` 送达）。
+    pub fn handle_paste(&mut self, text: &str) {
+        if matches!(&self.screen, Screen::Main) {
+            let field = form::FIELDS[self.focus];
+            if matches!(
+                field.kind(),
+                form::FieldKind::Text | form::FieldKind::MultilineText
+            ) && let Some(input) = self.form.input_mut(field)
+            {
+                input.insert_str(text);
+            }
+            return;
+        }
+        if matches!(&self.screen, Screen::Batch)
+            && let Some(batch) = self.batch.as_mut()
+        {
+            match batch.focus {
+                BatchFocus::Path => batch.path_input.insert_str(text),
+                BatchFocus::OutDir => batch.out_dir.insert_str(text),
+                BatchFocus::Parallel => batch.parallel.insert_str(text),
+                _ => {}
+            }
+        }
+    }
+
+    /// 鼠标滚轮：主界面/JSON 滚动，批量列表移动选中项。
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        let delta = match mouse.kind {
+            MouseEventKind::ScrollUp => -3isize,
+            MouseEventKind::ScrollDown => 3isize,
+            _ => return,
+        };
+        if matches!(&self.screen, Screen::Main) {
+            // 主界面以字段为滚动单位：滚轮移动焦点，保证目标字段可见。
+            self.move_focus(if delta < 0 { -1 } else { 1 });
+        } else if matches!(&self.screen, Screen::Json(_)) {
+            self.scroll = self.scroll.saturating_add_signed(delta);
+        } else if matches!(&self.screen, Screen::Batch)
+            && let Some(batch) = self.batch.as_mut()
+            && !batch.inputs.is_empty()
+        {
+            let max = batch.inputs.len() as isize - 1;
+            batch.selected = (batch.selected as isize + delta).clamp(0, max) as usize;
         }
     }
 
@@ -632,6 +697,7 @@ impl TuiApp {
             info: format!("编码器 {codec} · {decode} · {out_w}x{out_h}"),
             finished: None,
             cancel_requested: false,
+            started: Instant::now(),
         });
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -1018,10 +1084,11 @@ impl TuiApp {
                     Ok(stats) => (
                         true,
                         format!(
-                            "完成 {} 帧 · {}x{} · 编码器 {}\n输出：{}",
+                            "完成 {} 帧 · {}x{} · {:.1} 帧/秒 · 编码器 {}\n输出：{}",
                             stats.frames,
                             stats.width,
                             stats.height,
+                            stats.processing_fps(),
                             stats.codec,
                             self.form.text_value(Field::OutputPath).trim()
                         ),
@@ -1049,7 +1116,10 @@ impl TuiApp {
             }
             Msg::BatchFrame { index, done, total } => {
                 if let Some(batch) = self.batch.as_mut() {
-                    let _ = index;
+                    if batch.frame_index != Some(index) {
+                        batch.frame_index = Some(index);
+                        batch.frame_started = Instant::now();
+                    }
                     batch.frame_done = done;
                     batch.frame_total = total;
                 }
@@ -1069,8 +1139,12 @@ impl TuiApp {
                     batch.cancel = None;
                     match result {
                         Ok(summary) => {
-                            let mut message =
-                                format!("批量结束：成功 {}，失败 {}", summary.ok, summary.fail);
+                            let mut message = format!(
+                                "批量结束：成功 {}，失败 {}，平均 {:.1} 帧/秒",
+                                summary.ok,
+                                summary.fail,
+                                summary.processing_fps()
+                            );
                             if summary.cancelled {
                                 message.push_str("（已取消）");
                             }
@@ -1161,62 +1235,104 @@ impl TuiApp {
         let lines = form::layout();
         let body_height = area.height as usize;
         let focus_field = form::FIELDS[self.focus];
-        let focus_line = lines
-            .iter()
-            .position(|line| *line == form::FormLine::Field(focus_field))
-            .unwrap_or(0);
-
-        let mut scroll = self.scroll;
-        if focus_line < scroll {
-            scroll = focus_line;
-        }
-        if body_height > 0 && focus_line >= scroll + body_height {
-            scroll = focus_line + 1 - body_height;
-        }
-
         let label_width = 14usize;
         let value_width = (area.width as usize).saturating_sub(label_width + 4);
-        let mut rendered: Vec<Line> = Vec::new();
-        for (index, item) in lines.iter().enumerate().skip(scroll) {
-            if rendered.len() >= body_height {
-                break;
-            }
-            let _ = index;
+
+        let mut all: Vec<Line> = Vec::new();
+        let mut field_rows: Vec<(Field, usize)> = Vec::new();
+        for item in &lines {
             match item {
-                form::FormLine::Header(title) => rendered.push(Line::from(Span::styled(
+                form::FormLine::Header(title) => all.push(Line::from(Span::styled(
                     format!("  {title}"),
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
                 ))),
                 form::FormLine::Field(field) => {
-                    let focused = *field == focus_field;
-                    rendered.push(self.field_line(*field, focused, label_width, value_width));
+                    field_rows.push((*field, all.len()));
+                    all.extend(self.field_lines(
+                        *field,
+                        *field == focus_field,
+                        label_width,
+                        value_width,
+                    ));
                 }
             }
         }
+        let focus_row = field_rows
+            .iter()
+            .find(|(field, _)| *field == focus_field)
+            .map(|(_, row)| *row)
+            .unwrap_or(0);
+
+        // 保证焦点字段可见；多行文字框展开后按实际行号滚动。
+        let mut scroll = self.scroll;
+        if focus_row < scroll {
+            scroll = focus_row;
+        }
+        if body_height > 0 && focus_row >= scroll + body_height {
+            scroll = focus_row + 1 - body_height;
+        }
+        let rendered: Vec<Line> = all.into_iter().skip(scroll).take(body_height).collect();
         frame.render_widget(Paragraph::new(rendered), area);
     }
 
-    fn field_line(
+    /// 一个字段占用的所有行（多行文字框展开为多行）。
+    fn field_lines(
         &self,
         field: Field,
         focused: bool,
         label_width: usize,
         value_width: usize,
-    ) -> Line<'static> {
+    ) -> Vec<Line<'static>> {
         let marker = if focused { "▸" } else { " " };
         let label = format!("{marker} {:<width$}", field.label(), width = label_width);
-        let mut spans = vec![Span::styled(
-            label,
-            if focused {
-                Style::default().add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(HINT_COLOR)
-            },
-        )];
+        let label_style = if focused {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(HINT_COLOR)
+        };
+
+        if field.kind() == form::FieldKind::MultilineText {
+            const ROWS: usize = 4;
+            let indent = " ".repeat(label_width + 2);
+            let rows = self
+                .form
+                .input(field)
+                .map(|input| input.display_lines(value_width, focused, ROWS))
+                .unwrap_or_default();
+            let mut out = Vec::new();
+            for (index, spans) in rows.into_iter().enumerate() {
+                let mut row_spans = vec![Span::styled(
+                    if index == 0 {
+                        label.clone()
+                    } else {
+                        indent.clone()
+                    },
+                    label_style,
+                )];
+                row_spans.extend(spans.into_iter().map(|span| {
+                    if focused {
+                        span
+                    } else {
+                        Span::styled(span.content.into_owned(), Style::default())
+                    }
+                }));
+                let mut line = Line::from(row_spans);
+                if focused {
+                    line = line.style(Style::default().bg(FOCUS_STYLE_BG));
+                }
+                out.push(line);
+            }
+            if out.is_empty() {
+                out.push(Line::from(Span::styled(label, label_style)));
+            }
+            return out;
+        }
+
+        let mut spans = vec![Span::styled(label, label_style)];
         match field.kind() {
-            form::FieldKind::Text | form::FieldKind::MultilineText => {
+            form::FieldKind::Text => {
                 let input = self.form.input(field);
                 let mut value_spans = input
                     .map(|input| input.display_spans(value_width, focused))
@@ -1224,7 +1340,7 @@ impl TuiApp {
                 if !focused {
                     value_spans = value_spans
                         .into_iter()
-                        .map(|span| Span::styled(span.content.to_string(), Style::default()))
+                        .map(|span| Span::styled(span.content.into_owned(), Style::default()))
                         .collect();
                 }
                 spans.extend(value_spans);
@@ -1242,12 +1358,13 @@ impl TuiApp {
                     Style::default().fg(if checked { OK_COLOR } else { HINT_COLOR }),
                 ));
             }
+            form::FieldKind::MultilineText => unreachable!("多行字段已提前处理"),
         }
         let mut line = Line::from(spans);
         if focused {
             line = line.style(Style::default().bg(FOCUS_STYLE_BG));
         }
-        line
+        vec![line]
     }
 
     fn render_json(&self, frame: &mut Frame, area: Rect, json: &str) {
@@ -1256,6 +1373,7 @@ impl TuiApp {
             .borders(ratatui::widgets::Borders::ALL);
         let paragraph = Paragraph::new(json.to_string())
             .block(block)
+            .scroll((self.scroll.min(u16::MAX as usize) as u16, 0))
             .wrap(Wrap { trim: false });
         frame.render_widget(paragraph, area);
     }
@@ -1347,7 +1465,17 @@ impl TuiApp {
         } else if state.cancel_requested {
             "正在取消…".to_string()
         } else {
-            format!("第 {}/{} 帧", state.done, state.total)
+            let seconds = state.started.elapsed().as_secs_f64();
+            if state.done > 0 && seconds > 0.0 {
+                format!(
+                    "第 {}/{} 帧  ≈{:.1} 帧/秒",
+                    state.done,
+                    state.total,
+                    state.done as f64 / seconds
+                )
+            } else {
+                format!("第 {}/{} 帧", state.done, state.total)
+            }
         };
         frame.render_widget(
             Gauge::default()
@@ -1498,9 +1626,15 @@ impl TuiApp {
             )),
             bar_rows[0],
         );
+        let seconds = batch.frame_started.elapsed().as_secs_f64();
+        let rate_hint = if batch.running && batch.frame_done > 0 && seconds > 0.0 {
+            format!("  ≈{:.1} 帧/秒", batch.frame_done as f64 / seconds)
+        } else {
+            String::new()
+        };
         frame.render_widget(
             Gauge::default().ratio(frame_ratio).label(format!(
-                " 当前文件帧进度 {}/{}",
+                " 当前文件帧进度 {}/{}{rate_hint}",
                 batch.frame_done, batch.frame_total
             )),
             bar_rows[1],
