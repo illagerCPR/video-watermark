@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use vw_core::config::WatermarkConfig;
 use vw_core::encoder;
 use vw_core::ffbin;
 use vw_core::probe;
 
 use super::app::{Screen, TuiApp};
+use super::form;
 use super::form::Field;
 use super::input::TextInput;
 
@@ -367,6 +368,10 @@ fn export_flow_writes_output_and_reports_success() {
     let (ok, message) = state.finished.clone().expect("完成消息");
     assert!(ok, "导出失败：{message}");
     assert!(message.contains("完成"), "{message}");
+    assert!(
+        message.contains("帧/秒"),
+        "完成消息应包含处理帧率：{message}"
+    );
     assert!(output.exists(), "输出文件应存在");
 
     let meta = probe::probe(&ffmpeg, &output).expect("探测导出输出");
@@ -505,4 +510,63 @@ fn hardware_detect_screen_shows_availability() {
     );
     app.handle_key(key(KeyCode::Esc));
     assert_eq!(app.screen, Screen::Main);
+}
+
+#[test]
+fn multiline_text_field_shows_all_lines() {
+    let mut app = TuiApp::new(None);
+    let index = form::FIELDS
+        .iter()
+        .position(|field| *field == Field::Text)
+        .expect("文字内容字段");
+    app.focus = index;
+    app.form.set_text(Field::Text, "第一行\n第二行\n第三行");
+    let text = render_text(&app, 100, 40);
+    assert_contains(&text, "第一行");
+    assert_contains(&text, "第二行");
+    assert_contains(&text, "第三行");
+}
+
+#[test]
+fn enter_inserts_newline_in_text_field() {
+    let mut app = TuiApp::new(None);
+    let index = form::FIELDS
+        .iter()
+        .position(|field| *field == Field::Text)
+        .expect("文字内容字段");
+    app.focus = index;
+    app.form.set_text(Field::Text, "");
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(app.form.text_value(Field::Text), "\n");
+    app.handle_key(key(KeyCode::Char('齐')));
+    assert_eq!(app.form.text_value(Field::Text), "\n齐");
+}
+
+#[test]
+fn paste_inserts_whole_path_into_focused_field() {
+    let mut app = TuiApp::new(None);
+    let index = form::FIELDS
+        .iter()
+        .position(|field| *field == Field::InputPath)
+        .expect("输入视频字段");
+    app.focus = index;
+    let path = r"E:\视频素材\a.mp4";
+    app.handle_paste(path);
+    assert_eq!(app.form.text_value(Field::InputPath), path);
+}
+
+#[test]
+fn mouse_wheel_moves_form_focus() {
+    let mut app = TuiApp::new(None);
+    assert_eq!(app.focus, 0);
+    let scroll = |kind| MouseEvent {
+        kind,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    app.handle_mouse(scroll(MouseEventKind::ScrollDown));
+    assert_eq!(app.focus, 1);
+    app.handle_mouse(scroll(MouseEventKind::ScrollUp));
+    assert_eq!(app.focus, 0);
 }

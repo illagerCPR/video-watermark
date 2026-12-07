@@ -29,11 +29,15 @@ pub fn run() -> i32 {
         .window
         .map(|[width, height]| [width.clamp(900.0, 3840.0), height.clamp(620.0, 2160.0)])
         .unwrap_or([1080.0, 720.0]);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("视频水印工具")
+        .with_inner_size(size)
+        .with_min_inner_size([900.0, 620.0]);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("视频水印工具")
-            .with_inner_size(size)
-            .with_min_inner_size([900.0, 620.0]),
+        viewport,
         ..Default::default()
     };
     match eframe::run_native(
@@ -47,6 +51,21 @@ pub fn run() -> i32 {
             1
         }
     }
+}
+
+/// 窗口 / 任务栏图标（内嵌 `assets/icon.png`，避免 eframe 默认的 "e" 图标）。
+fn window_icon() -> Option<std::sync::Arc<egui::IconData>> {
+    const ICON_PNG: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/icon.png"
+    ));
+    let image = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    Some(std::sync::Arc::new(egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }))
 }
 
 /// 把系统中文字体装进 egui（找不到时返回 false，界面仍可运行但中文可能缺字）。

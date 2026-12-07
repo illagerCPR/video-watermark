@@ -221,11 +221,18 @@ pub fn run(args: &[String]) -> i32 {
         hw_codec: cli.hw_codec.clone(),
         ..EncodeSettings::default()
     };
+    let started = std::time::Instant::now();
     let progress = Box::new(|done: u64, total: u64| {
         let Some(percent) = done.saturating_mul(100).checked_div(total) else {
             return;
         };
-        print!("\r  进度 {percent:3}%  ({done}/{total})");
+        let seconds = started.elapsed().as_secs_f64();
+        let rate = if seconds > 0.0 {
+            done as f64 / seconds
+        } else {
+            0.0
+        };
+        print!("\r  进度 {percent:3}%  ({done}/{total})  {rate:.1} 帧/秒");
         let _ = std::io::stdout().flush();
     });
     let options = ProcessOptions {
@@ -242,11 +249,12 @@ pub fn run(args: &[String]) -> i32 {
         Ok(stats) => {
             println!();
             println!(
-                "完成: {}  {}x{}  {} 帧  (编码器: {})",
+                "完成: {}  {}x{}  {} 帧  {:.1} 帧/秒  (编码器: {})",
                 output.display(),
                 stats.width,
                 stats.height,
                 stats.frames,
+                stats.processing_fps(),
                 stats.codec
             );
             0

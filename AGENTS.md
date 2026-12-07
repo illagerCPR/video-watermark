@@ -28,11 +28,12 @@
   码流一致（视频/音频码流逐字节相同），取消无残留。
 - M6 ✅ TUI（ratatui 0.29）：表单全字段 + 校验、JSON 预览、帧/轨迹预览、
   导出（进度/取消）、批量（双层进度/取消）、硬件检测、配置保存加载；22 个
-  TestBackend 用例覆盖全流程，真实伪终端冒烟通过。Windows 实机待 M8 前人工确认。
+  TestBackend 用例覆盖全流程，真实伪终端冒烟通过；Windows 实机验收后修复了
+  粘贴丢字、多行文字、退出光标错位与鼠标滚轮。
 - M7 ✅ GUI（eframe 0.32）：设置持久化（ffmpeg 来源 / 最近目录 / 窗口大小）、
   主窗参数面板 + 预览纹理、导出进度 / 取消、批量窗口、硬件检测；复用 TUI 的
   `FormState` 与 M5 的 `batch`；11 个 headless GUI 用例 + Xvfb 软件 GL 实测渲染。
-  Windows 实机待 M8 打包前后人工确认。
+  Windows 实机验收后补上运行时窗口/任务栏图标（eframe 默认 "e"）。
 - M8 ✅ 双平台打包与自动 Release：`.github/workflows/release.yml`（tag `v*` 触发，
   `workflow_dispatch` 仅验证构建）；Linux `tar.gz` + AppImage（appimagetool 1.9.1 +
   type2-runtime 20251108 固定并校验 sha256）、Windows 主程序与 TUI 垫片（`winresource`
@@ -103,6 +104,14 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
   CI / 容器无 FUSE，运行 AppImage 用 `APPIMAGE_EXTRACT_AND_RUN=1`。
 - **Windows 资源**：`crates/vw/build.rs` 用 `winresource` 编入 `assets/icon.ico` 与
   VERSIONINFO，只在 Windows 目标执行；版本信息字符串保持 ASCII，避免 rc.exe 编码问题。
+- **TUI 终端状态**：开启 bracketed paste / 鼠标捕获后必须在正常退出与 panic 钩子里
+  成对关闭；退出时**不要** `MoveTo(0,0)`（会把光标挪离 shell 提示符，输入错位）。
+- **TUI 事件循环**：先 drain 已到达事件再绘制（20fps 节流）；一次只读一个事件会在
+  长路径粘贴时丢字（尤其 oh-my-posh 等渲染较慢的提示符）。
+- **帧率字段**：`ProcessStats.fps` 是视频帧率；处理速度用 `processing_fps()`。
+  批量统计看 `BatchSummary.frames/elapsed`。
+- **GUI 窗口图标**：eframe 默认图标是 "e"；窗口/任务栏需
+  `ViewportBuilder::with_icon`（exe 文件图标由 winresource 提供，两回事）。
 - **发布产物命名**：Windows 主程序 `VideoWatermark-windows-x86_64.exe`、垫片
   `VideoWatermarkTUI-windows-x86_64.exe`，垫片已兼容带后缀的主程序名；发布工作流会
   校验 tag 与 `Cargo.toml` 版本一致，`workflow_dispatch` 不创建 Release。

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::bounded;
 
@@ -141,6 +141,20 @@ pub struct ProcessStats {
     pub height: u32,
     pub fps: f64,
     pub codec: String,
+    /// 实际编码 + 合并音轨耗时（用于计算处理帧速率）。
+    pub elapsed: Duration,
+}
+
+impl ProcessStats {
+    /// 实际处理速率（帧/秒）。
+    pub fn processing_fps(&self) -> f64 {
+        let seconds = self.elapsed.as_secs_f64();
+        if seconds > 0.0 {
+            self.frames as f64 / seconds
+        } else {
+            0.0
+        }
+    }
 }
 
 /// 编码流程错误。
@@ -244,6 +258,7 @@ pub fn process(
         }
     };
 
+    let started = Instant::now();
     let outcome = transcode(
         ffmpeg,
         input,
@@ -285,6 +300,7 @@ pub fn process(
                         height: out_h,
                         fps,
                         codec,
+                        elapsed: started.elapsed(),
                     })
                 }
                 Err(err) => {

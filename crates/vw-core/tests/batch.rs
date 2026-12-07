@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use vw_core::batch::{self, BatchParams, BatchSummary, Job};
+use vw_core::batch::{self, BatchParams, Job};
 use vw_core::config::WatermarkConfig;
 use vw_core::encoder;
 use vw_core::ffbin;
@@ -148,15 +148,12 @@ fn serial_batch_processes_all_with_frame_and_file_progress() {
         |finished| messages.push(finished.message()),
     );
 
-    assert_eq!(
-        summary,
-        BatchSummary {
-            total: 2,
-            ok: 2,
-            fail: 0,
-            cancelled: false
-        }
-    );
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.ok, 2);
+    assert_eq!(summary.fail, 0);
+    assert!(!summary.cancelled);
+    assert!(summary.frames > 0);
+    assert!(summary.elapsed > std::time::Duration::ZERO);
     assert_eq!(messages.len(), 2);
     for message in &messages {
         assert!(message.starts_with("完成："), "{message}");
@@ -367,15 +364,12 @@ fn failed_files_are_reported_without_stopping_the_batch() {
         |finished| messages.push(finished.message()),
     );
 
-    assert_eq!(
-        summary,
-        BatchSummary {
-            total: 3,
-            ok: 2,
-            fail: 1,
-            cancelled: false
-        }
-    );
+    assert_eq!(summary.total, 3);
+    assert_eq!(summary.ok, 2);
+    assert_eq!(summary.fail, 1);
+    assert!(!summary.cancelled);
+    assert!(summary.frames > 0);
+    assert!(summary.elapsed > std::time::Duration::ZERO);
     let failed: Vec<&String> = messages
         .iter()
         .filter(|message| message.starts_with("失败："))
