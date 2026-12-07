@@ -136,7 +136,9 @@ docs/            # 架构、发布等开发者文档
   `&self` 并要求 `Send + Sync`，供多 worker 共享。
 - 并行流水线：主线程读帧 → `N` 个 worker 并行合成 → 写线程按帧序号保序编码；
   `crossbeam-channel` 有界队列（`workers * 2`）做背压，进度在写线程单调推进；
-  取消优先返回已完成帧数（取消会终止子进程，写线程错误只是副作用）。
+  取消优先返回已完成帧数（取消会终止子进程，写线程错误只是副作用）。写线程
+  按值持有接收端、主线程显式丢弃原始接收端，确保取消/出错时 worker 与生产者
+  不会阻塞在 `send`/`recv` 上（Windows CI 实测的 scope 收尾死锁即源于此）。
   `--parallel 0` 自动（2~4 个 worker，按 CPU）、`1` 串行、`N` 指定。
 - `crates/vw/src/cli.rs`：完整复刻旧 CLI 参数（input/output/tui/config/mode/kind/
   text/image/angle/trajectory/set/crf/preset/scale/hw-encoder/hw-codec/

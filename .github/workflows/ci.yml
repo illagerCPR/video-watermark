@@ -57,10 +57,7 @@ jobs:
             *) echo "未支持的矩阵平台：${{ matrix.os }}" >&2; exit 1 ;;
           esac
       - name: 测试
-        env:
-          # 临时诊断：Windows 取消用例卡死，开启流水线跟踪并直通 stderr。
-          VW_PIPELINE_TRACE: ${{ matrix.os == 'windows-latest' && '1' || '' }}
-        run: cargo test --workspace --all-targets -- --nocapture
+        run: cargo test --workspace --all-targets
       - name: 打包自检
         run: cargo run -p vw -- --selftest
 
