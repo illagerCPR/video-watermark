@@ -105,16 +105,13 @@ fn scan_finds_videos_recursively_and_sorts() {
     fs::write(dir.path().join("sub/logo.png"), b"x").unwrap();
 
     let found = batch::scan_videos(dir.path());
-    let names: Vec<String> = found
-        .iter()
-        .map(|path| {
-            path.strip_prefix(dir.path())
-                .unwrap()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    assert_eq!(names, ["a.mp4", "b.MOV", "sub/c.mkv"]);
+    // 用 Path::join 拼期望值，避免 Windows 的反斜杠分隔符导致比较失败。
+    let expected = vec![
+        dir.path().join("a.mp4"),
+        dir.path().join("b.MOV"),
+        dir.path().join("sub").join("c.mkv"),
+    ];
+    assert_eq!(found, expected);
 
     // 直接给文件：不再看扩展名（旧版语义）。
     let one = dir.path().join("notes.txt");
@@ -232,8 +229,48 @@ fn parallel_batch_matches_serial_output_bytes() {
     for (serial_job, parallel_job) in serial_jobs.iter().zip(&parallel_jobs) {
         let a = fs::read(&serial_job.output).expect("读取串行批量输出");
         let b = fs::read(&parallel_job.output).expect("读取并行批量输出");
-        assert_eq!(a, b, "串行/并行输出不一致：{}", serial_job.output.display());
+        if a != b {
+            let first = a.iter().zip(&b).position(|(left, right)| left != right);
+            let diffs = a
+                .iter()
+                .zip(&b)
+                .filter(|(left, right)| left != right)
+                .count();
+            let frames_a = decode_frames(&ffmpeg, &serial_job.output);
+            let frames_b = decode_frames(&ffmpeg, &parallel_job.output);
+            let meta_a = probe::probe(&ffmpeg, &serial_job.output).ok();
+            let meta_b = probe::probe(&ffmpeg, &parallel_job.output).ok();
+            panic!(
+                "串行/并行输出不一致：{}\n串行 {} 字节 / 并行 {} 字节；首个差异 {:?}，差异字节 {}；\n帧数 {} vs {}，帧内容一致 {:?}；\n探测 {:?} vs {:?}",
+                serial_job.output.display(),
+                a.len(),
+                b.len(),
+                first,
+                diffs,
+                frames_a.len(),
+                frames_b.len(),
+                frames_a == frames_b,
+                meta_a.map(|m| (m.frames, m.has_audio, m.duration_sec)),
+                meta_b.map(|m| (m.frames, m.has_audio, m.duration_sec)),
+            );
+        }
     }
+}
+
+fn decode_frames(ffmpeg: &Path, path: &Path) -> Vec<Vec<u8>> {
+    let (mut reader, meta) = vw_core::encoder::RawFrameReader::open_for(ffmpeg, path, false)
+        .unwrap_or_else(|err| panic!("打开输出失败 {}：{err}", path.display()));
+    let len = meta.width as usize * meta.height as usize * 3;
+    let mut frames = Vec::new();
+    let mut buffer = vec![0u8; len];
+    while reader
+        .read_frame(&mut buffer)
+        .unwrap_or_else(|err| panic!("读帧失败：{err}"))
+    {
+        frames.push(buffer.clone());
+    }
+    let _ = reader.close();
+    frames
 }
 
 #[test]
