@@ -1,0 +1,9 @@
+[package]
+name = "vw-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "VideoWatermark 引擎：配置、渲染、合成、编码、批量、ffmpeg 解析"
+
+[dependencies]

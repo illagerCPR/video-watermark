@@ -1,0 +1,106 @@
+# v1.0.0 Rust 重写计划
+
+> 状态：M0 已完成（工程骨架），M1 待开始  
+> 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
+> 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
+
+## 1. 目标与约束
+
+- 用非 Python 语言重写整个程序，**功能不变**：GUI / TUI / CLI 三入口、全部水印与编码能力、批量、预览、硬件加速、自检。
+- 保留 GitHub Actions 的 tag 触发自动构建与 Release。
+- 引入自动更新日志（Conventional Commits + git-cliff + Keep a Changelog）。
+- 版本 **1.0.0**；新许可 **GPL-3.0-or-later**；`old` 分支（0.x）保持 Unlicense 不变。
+- **发布不变量**：`main` 的最终提交必须就是最新 tag 指向的提交；发布后不再向 `main` 提交，若需修复则发下一个 patch 版本。
+
+## 2. 已确认的技术决策
+
+| 决策项 | 选择 |
+|---|---|
+| 语言 | **Rust**（2024 edition） |
+| 入口范围 | **GUI + TUI + CLI 全保留** |
+| GUI 框架 | **egui/eframe**（MIT/Apache，与 GPL-3.0-or-later 无摩擦；需 OpenGL） |
+| ffmpeg | **内嵌**固定版本静态构建，单文件发行（首启解包到缓存目录） |
+| 分支 | `rewrite` 开发，发布时并入 `main` |
+| Linux 产物 | `tar.gz` + `AppImage` |
+| 预发布 | 不先发 rc；用 `workflow_dispatch` 验证构建 |
+| 旧 GUI 设置 | 不做 QSettings 迁移，文档说明 |
+
+## 3. 技术栈
+
+| 能力 | 选型 | 旧实现 |
+|---|---|---|
+| CLI | clap 4（derive） | argparse |
+| 配置 | serde/serde_json + 宽松兼容解析 | dataclass + json |
+| TUI | ratatui + crossterm + tui-input + tui-textarea | Textual |
+| GUI | eframe/egui + egui_extras；Windows 原生 `rfd`，Linux 内置文件浏览器 | PySide6 |
+| 图像解码/缩放 | `image`（Lanczos3） | Pillow |
+| 栅格化（描边/旋转/圆角/alpha） | `tiny-skia` | Pillow |
+| 字体 | `fontdb`（递归系统字体）+ `ab_glyph` 轮廓 | PIL ImageFont |
+| 视频 I/O | 子进程 ffmpeg（rawvideo rgb24 stdin/stdout） | imageio-ffmpeg |
+| 并发 | std threads + crossbeam-channel + rayon | threading/queue/进程池 |
+| 设置/缓存 | `directories` + JSON（原子写） | QSettings / APPDATA |
+| Windows 控制台 | `windows-sys`（AttachConsole 等） | ctypes |
+| 变更日志 | git-cliff | 手写 |
+
+许可证核对：以上依赖均为 MIT/Apache/BSD/MPL；内嵌 ffmpeg 采用 GPL 构建，与本项目 GPL-3.0-or-later 兼容。
+
+## 4. 工程结构
+
+```
+crates/
+├─ vw-core/      # 引擎：config/trajectory/render/compositor/ffbin/encoder/hwaccel/batch/preview
+├─ vw/           # 主程序：GUI / TUI / CLI / selftest / Windows 控制台附加
+└─ vw-tui-shim/  # Windows 控制台垫片（VideoWatermarkTUI.exe）
+assets/          # 图标、GUI 中文字体子集
+scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / build-appimage.sh
+docs/            # 架构、发布等开发者文档
+```
+
+## 5. 兼容契约
+
+**保持不变**
+
+- 配置 JSON 字段名与语义（旧配置可直接加载）；
+- CLI 参数、`--set k=v`、`--print-config`、`--tui`、`--selftest`、退出码；
+- 产物文件名：`VideoWatermark-windows-x86_64.exe`、`VideoWatermarkTUI-windows-x86_64.exe`、`VideoWatermark-linux-x86_64.tar.gz`/`.AppImage`；
+- 环境变量 `VIDEO_WATERMARK_FFMPEG`、`VIDEO_WATERMARK_FFBIN_DEBUG`、`VIDEO_WATERMARK_TUI_DEBUG`；
+- 硬件探测缓存路径与键格式、批量命名 `原名_水印.ext`、全部默认参数。
+
+**允许差异**
+
+- 字体度量/抗锯齿/旋转滤波不同：新旧输出不做逐字节比对，测试改用属性断言（水印信号、轨迹质心、音轨存在）；
+- GUI 观感为 egui 风格；QSettings 换为 JSON 设置文件；`IMAGEIO_FFMPEG_EXE` 仅作兜底读取。
+
+## 6. 里程碑
+
+| 阶段 | 内容 | 验收 | 状态 |
+|---|---|---|---|
+| M0 | 分支归档、GPL LICENSE、Cargo 工作区、规范与 CI 骨架 | `cargo build` 通过；`old` 分支可检出旧版 | ✅ |
+| M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ⬜ |
+| M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ⬜ |
+| M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ⬜ |
+| M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ⬜ |
+| M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ⬜ |
+| M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ⬜ |
+| M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ⬜ |
+| M8 | 双平台打包、AppImage、自动 Release、文档 | CI 绿；`v1.0.0` 发布且 HEAD==tag | ⬜ |
+
+## 7. 发布不变量与流程
+
+1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
+2. 发布前在 `rewrite` 上跑全量测试，并用 `workflow_dispatch` 验证双平台构建。
+3. `git switch main && git merge --no-ff rewrite`。
+4. `scripts/release.sh 1.0.0`：更新 CHANGELOG（git-cliff）→ 改版本 → 提交 `chore(release): v1.0.0` → **签名 tag** → 推送。
+5. 校验 `git describe --tags --exact-match HEAD` == `v1.0.0`，且 `origin/main` 指向同一提交。
+6. CI 构建并创建 Release（notes 由 git-cliff 生成）。发布后不再提交 `main`。
+
+## 8. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节 |
+| egui 中文输入法/字体 | M1 末做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
+| Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 不依赖真实窗口 |
+| 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；与旧版 93MB 对比 |
+| Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
+| 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |

@@ -1,32 +1,26 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
+# Rust
+/target/
+**/*.rs.bk
 
-# 输出与素材
-outputs/
+# 构建与发布产物
+/dist/
+/build/
+/outputs/
+.out/
+
+# 本地环境与工具
+.venv/
+.dsh-meow/
+vendor/ffmpeg/
+
+# 日志与临时文件
+*.log
+*.tmp
+.DS_Store
+
+# 媒体样例/测试产物
 *.mp4
 *.mov
 *.mkv
 *.avi
-*.png
-*.jpg
-*.jpeg
-
-# PyInstaller 构建产物
-build/
-dist/
-*.spec.bak
-
-# AppImage 构建产物
-AppDir/
-*.AppImage
-
-# 运行时日志
-*.log
-gui_error.log
-
-# 工具
-.vscode/
-.idea/
+*.webm

@@ -1,0 +1,14 @@
+[package]
+name = "vw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "VideoWatermark 主程序（GUI / TUI / CLI / 自检）"
+
+[[bin]]
+name = "video-watermark"
+path = "src/main.rs"
+
+[dependencies]
+vw-core = { path = "../vw-core" }

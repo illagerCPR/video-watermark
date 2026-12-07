@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# v1.0.0 Rust 重写（0.x Python 实现归档在 old 分支）
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/vw-core",
+    "crates/vw",
+    "crates/vw-tui-shim",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+authors = ["illagerCPR"]
+repository = "https://github.com/illagerCPR/video-watermark"
+homepage = "https://github.com/illagerCPR/video-watermark"
+description = "跨平台视频水印工具（GUI / TUI / CLI）"
+
+[workspace.dependencies]
