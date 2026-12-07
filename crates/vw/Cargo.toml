@@ -24,6 +24,9 @@ directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+winresource = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 # Windows 原生文件对话框（Linux 用内置文件浏览器）

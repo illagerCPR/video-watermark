@@ -6,7 +6,9 @@
 //! 同目录主程序的 `--tui`（或原样转发 CLI 参数）并等待，期间 TUI 独占键盘。
 //!
 //! 与 0.5.2 的行为一致：发布布局为 `VideoWatermarkTUI.exe` 与
-//! `VideoWatermark.exe` 同目录。
+//! `VideoWatermark.exe` 同目录。直接下载发布产物时两个文件名带平台后缀
+//! （`VideoWatermark-windows-x86_64.exe` / `VideoWatermarkTUI-windows-x86_64.exe`），
+//! 也一并识别，用户无需改名即可直接用垫片启动 TUI。
 
 #[cfg(windows)]
 fn main() {
@@ -14,15 +16,20 @@ fn main() {
 
     fn find_main_exe() -> Option<PathBuf> {
         let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-        ["VideoWatermark.exe", "video-watermark.exe"]
-            .iter()
-            .map(|name| dir.join(name))
-            .find(|p| p.is_file())
+        [
+            "VideoWatermark.exe",
+            "video-watermark.exe",
+            "VideoWatermark-windows-x86_64.exe",
+        ]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.is_file())
     }
 
     let Some(exe) = find_main_exe() else {
         eprintln!(
-            "未找到同目录的 VideoWatermark.exe；请将 VideoWatermarkTUI.exe 与其放在同一目录。"
+            "未找到同目录的 VideoWatermark.exe（或带平台后缀的发布文件名）；\
+             请将 VideoWatermarkTUI.exe 与主程序放在同一目录。"
         );
         std::process::exit(2);
     };
