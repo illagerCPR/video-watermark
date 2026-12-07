@@ -1,0 +1,153 @@
+name: release
+
+# 发布流水线（双平台构建 → 自检 → 打包 → GitHub Release）：
+# - 推送 v* 标签：构建、自检、打包，创建（或补传）GitHub Release；
+# - 手动触发（workflow_dispatch）：只构建、自检、打包并上传为 Actions 产物，
+#   用于发版前验证双平台产物（不创建 Release）。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux 用 22.04 构建，获得更宽的 glibc 兼容范围。
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+          - platform: windows-x86_64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 校验 tag 与 Cargo.toml 版本一致
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version="$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "tag $GITHUB_REF_NAME 与 Cargo.toml 版本 v$version 不一致" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 准备内置 ffmpeg（固定版本 + sha256 校验）
+        shell: bash
+        run: |
+          case "${{ matrix.platform }}" in
+            linux-x86_64) bash scripts/fetch-ffmpeg.sh --platform linux-x86_64 ;;
+            windows-x86_64) bash scripts/fetch-ffmpeg.sh --platform windows-x86_64 ;;
+            *) echo "未支持的矩阵平台：${{ matrix.platform }}" >&2; exit 1 ;;
+          esac
+
+      - name: 构建 release
+        run: cargo build --release --locked
+
+      - name: 打包自检（Linux）
+        if: runner.os == 'Linux'
+        run: ./target/release/video-watermark --selftest
+
+      - name: 打包自检（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD "selftest.log"
+          $err = Join-Path $PWD "selftest-err.log"
+          $p = Start-Process -Wait -PassThru -NoNewWindow `
+            -FilePath "target\release\video-watermark.exe" `
+            -ArgumentList "--selftest" `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+          if (Test-Path $out) { Get-Content $out }
+          if (Test-Path $err) { Get-Content $err }
+          if ($p.ExitCode -ne 0) { throw "selftest 失败：exit=$($p.ExitCode)" }
+
+      - name: 打包（Linux：tar.gz + AppImage）
+        if: runner.os == 'Linux'
+        env:
+          # 无 FUSE 的 runner 上让 AppImage 自解包运行。
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: bash scripts/package-linux.sh
+
+      - name: 校验 Linux 产物（解包自检 + AppImage 自检）
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          tmp="$(mktemp -d)"
+          tar -xzf dist/VideoWatermark-linux-x86_64.tar.gz -C "$tmp"
+          "$tmp/video-watermark" --selftest
+          ./dist/VideoWatermark-linux-x86_64.AppImage --selftest
+
+      - name: 打包（Windows：主程序 + TUI 垫片）
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/video-watermark.exe dist/VideoWatermark-windows-x86_64.exe
+          cp target/release/video-watermark-tui.exe dist/VideoWatermarkTUI-windows-x86_64.exe
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          if-no-files-found: error
+          path: dist/*
+
+  release:
+    name: release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git-cliff 需要完整历史与 tags
+
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
+      - name: 生成发布说明（git-cliff）
+        run: |
+          git cliff --latest --strip header -o RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: 生成校验和
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 创建或补传 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la dist/
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "VideoWatermark $GITHUB_REF_NAME" \
+              --notes-file RELEASE_NOTES.md
+          fi

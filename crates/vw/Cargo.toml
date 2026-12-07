@@ -1,0 +1,33 @@
+[package]
+name = "vw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "VideoWatermark 主程序（GUI / TUI / CLI / 自检）"
+
+[[bin]]
+name = "video-watermark"
+path = "src/main.rs"
+
+[dependencies]
+vw-core = { path = "../vw-core" }
+clap.workspace = true
+# TUI（M6）：终端界面与无终端测试后端
+ratatui.workspace = true
+crossbeam-channel.workspace = true
+# TUI 预览把帧缩放成终端半块像素
+image.workspace = true
+# GUI（M7）：egui/eframe 与设置持久化
+eframe.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+# Windows 原生文件对话框（Linux 用内置文件浏览器）
+rfd = "0.17"

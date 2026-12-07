@@ -1,0 +1,75 @@
+name: ci
+
+# 代码检查（push/PR）：
+# - fmt / clippy / 双平台测试（测试前下载并校验内置 ffmpeg）
+# - 双平台打包自检（--selftest）
+# - PR 提交信息遵循 Conventional Commits
+on:
+  push:
+    branches: [main, rewrite]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # debug 构建允许不内嵌 ffmpeg（build.rs 会给出提示），clippy 不需要
+      # 下载上百 MB 的二进制。
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: 准备内置 ffmpeg（固定版本 + sha256 校验）
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            ubuntu-22.04) bash scripts/fetch-ffmpeg.sh --platform linux-x86_64 ;;
+            windows-latest) bash scripts/fetch-ffmpeg.sh --platform windows-x86_64 ;;
+            *) echo "未支持的矩阵平台：${{ matrix.os }}" >&2; exit 1 ;;
+          esac
+      - name: 测试
+        run: cargo test --workspace --all-targets
+      - name: 打包自检
+        run: cargo run -p vw -- --selftest
+
+  commits:
+    name: conventional commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 校验提交信息
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/check-commits.sh "$BASE_SHA"

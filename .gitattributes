@@ -1,0 +1,12 @@
+# 统一换行符：脚本在 Git Bash（Windows CI）中必须是 LF，否则会因 \r 解析失败。
+* text=auto eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.rs text eol=lf
+*.md text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary

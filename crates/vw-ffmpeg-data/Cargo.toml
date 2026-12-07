@@ -1,0 +1,13 @@
+[package]
+name = "vw-ffmpeg-data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "VideoWatermark 内嵌 ffmpeg 的压缩数据（构建期生成）"
+
+[dependencies]
+
+[build-dependencies]
+sha2.workspace = true
+flate2.workspace = true

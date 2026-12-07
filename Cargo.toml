@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# v1.0.0 Rust 重写（0.x Python 实现归档在 old 分支）
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/vw-core",
+    "crates/vw-ffmpeg-data",
+    "crates/vw",
+    "crates/vw-tui-shim",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+authors = ["illagerCPR"]
+repository = "https://github.com/illagerCPR/video-watermark"
+homepage = "https://github.com/illagerCPR/video-watermark"
+description = "跨平台视频水印工具（GUI / TUI / CLI）"
+
+# 内嵌 ffmpeg 的 69MB 压缩常量独立成 crate，release 下不做优化，
+# 避免与引擎代码一起 codegen 时 rustc 峰值内存超过 8GB。
+[profile.release.package.vw-ffmpeg-data]
+opt-level = 0
+
+[workspace.dependencies]
+# 库层错误类型
+thiserror = "2.0.21"
+# 运行时解包缓存的平台目录
+directories = "6.0"
+# 内置 ffmpeg 二进制完整性校验
+sha2 = "0.10.9"
+# 内置 ffmpeg 压缩存储：构建期压缩、运行时流式解压（纯 Rust 后端）
+flate2 = "1.1"
+# 取消时从另一线程终止子进程（Unix: kill(2)）
+libc = "0.2"
+# 配置 JSON 序列化与旧版兼容解析
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+# 图片解码与 Lanczos 缩放
+image = { version = "0.25.9", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+] }
+# 栅格化：文字轮廓、描边、旋转、圆角、alpha 合成
+tiny-skia = "0.11.4"
+# 字体轮廓读取（配合 fontdb 解析系统字体）
+ab_glyph = "0.2.32"
+# 系统字体枚举与家族名解析（递归扫描字体目录）
+fontdb = "0.24.0"
+# 命令行参数解析
+clap = { version = "4.6.10", features = ["derive"] }
+# 终端界面（TUI）：0.30 需要 rustc 1.88，超出本仓库 rust-version 1.85，先锁 0.29
+ratatui = "0.29"
+# 图形界面（GUI）：eframe 0.38 需 rustc 1.95，0.32 是 MSRV 1.85 可用的最新稳定线
+eframe = "0.32"
+# 并行帧流水线的有界通道（背压）
+crossbeam-channel = "0.5.17"
+# Windows 控制台附加、隐藏子进程窗口、终止子进程
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
