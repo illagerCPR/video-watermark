@@ -321,11 +321,7 @@ fn diff_summary(left: &[u8], right: &[u8]) -> String {
         .zip(right)
         .position(|(a, b)| a != b)
         .unwrap_or(left.len().min(right.len()));
-    let count = left
-        .iter()
-        .zip(right)
-        .filter(|(a, b)| a != b)
-        .count();
+    let count = left.iter().zip(right).filter(|(a, b)| a != b).count();
     format!(
         "长度 {} vs {}，首个差异 @{}，差异 {} 字节（{:.3}%）",
         left.len(),
