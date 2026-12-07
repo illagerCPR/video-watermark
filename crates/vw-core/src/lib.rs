@@ -17,6 +17,7 @@
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod batch;
 pub mod compositor;
 pub mod config;
 pub mod encoder;
