@@ -67,6 +67,8 @@ fn cpu_params(ffmpeg: &Path) -> BatchParams {
         hw_encoder: "none".to_string(),
         hw_codec: "h264".to_string(),
         hw_decode: false,
+        // 固定单线程编码，保证串/并输出可逐字节复现（生产默认 auto）。
+        threads: Some(1),
     }
 }
 
@@ -192,13 +194,10 @@ fn parallel_batch_matches_serial_decoded_content() {
     let inputs = make_samples(&ffmpeg, dir.path(), &["a.mp4", "b.mp4", "c.mp4"]);
     let serial_dir = dir.path().join("serial");
     let parallel_dir = dir.path().join("parallel");
-    let serial2_dir = dir.path().join("serial2");
     fs::create_dir_all(&serial_dir).unwrap();
     fs::create_dir_all(&parallel_dir).unwrap();
-    fs::create_dir_all(&serial2_dir).unwrap();
     let serial_jobs = batch::plan_jobs(&inputs, &serial_dir, "mp4");
     let parallel_jobs = batch::plan_jobs(&inputs, &parallel_dir, "mp4");
-    let serial2_jobs = batch::plan_jobs(&inputs, &serial2_dir, "mp4");
 
     let cancel = CancelToken::new();
     let serial = batch::run_batch(
@@ -212,18 +211,6 @@ fn parallel_batch_matches_serial_decoded_content() {
     );
     assert_eq!(serial.ok, 3);
     assert!(!serial.cancelled);
-
-    // 诊断：同一份输入再跑一次串行，排除"编码本身不确定"与"并发导致"两种情况。
-    let serial2 = batch::run_batch(
-        &serial2_jobs,
-        &cfg,
-        &cpu_params(&ffmpeg),
-        1,
-        &cancel,
-        |_, _, _| {},
-        |_| {},
-    );
-    assert_eq!(serial2.ok, 3);
 
     let parallel_cancel = CancelToken::new();
     let parallel = batch::run_batch(
@@ -242,7 +229,7 @@ fn parallel_batch_matches_serial_decoded_content() {
     // 在并发编码时可能因编码器内部调度出现字节差异（Windows CI 偶发），
     // 但用户看到/听到的内容必须逐字节一致；单文件串/并的码流级一致性仍由
     // M3 的 CLI 用例覆盖。
-    for (index, (serial_job, parallel_job)) in serial_jobs.iter().zip(&parallel_jobs).enumerate() {
+    for (serial_job, parallel_job) in serial_jobs.iter().zip(&parallel_jobs) {
         let video_serial = decode_stream(&ffmpeg, &serial_job.output, "0:v:0", "rgb24");
         let video_parallel = decode_stream(&ffmpeg, &parallel_job.output, "0:v:0", "rgb24");
         assert_eq!(
@@ -251,33 +238,11 @@ fn parallel_batch_matches_serial_decoded_content() {
             "视频解码尺寸不一致：{}",
             serial_job.output.display()
         );
-        if index == 0 {
-            let video_serial2 =
-                decode_stream(&ffmpeg, &serial2_jobs[index].output, "0:v:0", "rgb24");
-            assert!(
-                video_serial == video_serial2,
-                "同一文件串行两次也不一致：{}（{}；{}；serial={:x} serial2={:x}）",
-                serial_job.output.display(),
-                diff_summary(&video_serial, &video_serial2),
-                video_diff_summary(&video_serial, &video_serial2, 320, 180),
-                hash_bytes(&video_serial),
-                hash_bytes(&video_serial2)
-            );
-        }
-        assert!(
-            video_serial == video_parallel,
-            "视频解码内容不一致：{}（{}；{}；serial={:x} serial2={:x} parallel={:x}）",
-            serial_job.output.display(),
-            diff_summary(&video_serial, &video_parallel),
-            video_diff_summary(&video_serial, &video_parallel, 320, 180),
-            hash_bytes(&video_serial),
-            hash_bytes(&decode_stream(
-                &ffmpeg,
-                &serial2_jobs[index].output,
-                "0:v:0",
-                "rgb24"
-            )),
-            hash_bytes(&video_parallel)
+        assert_eq!(
+            video_serial,
+            video_parallel,
+            "视频解码内容不一致：{}",
+            serial_job.output.display()
         );
 
         let audio_serial = decode_audio(&ffmpeg, &serial_job.output);
@@ -349,73 +314,6 @@ fn decode_audio(ffmpeg: &Path, path: &Path) -> Vec<u8> {
         "-".into(),
     ];
     run_ffmpeg_stdout(ffmpeg, path, args)
-}
-
-fn hash_bytes(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// 诊断用：按帧统计差异数量与差异像素的包围盒（测试样片固定 320x180 rgb24）。
-fn video_diff_summary(left: &[u8], right: &[u8], width: usize, height: usize) -> String {
-    let frame_bytes = width * height * 3;
-    let frames = left.len().min(right.len()) / frame_bytes;
-    let mut per_frame = Vec::new();
-    let mut bbox = (usize::MAX, usize::MAX, 0usize, 0usize);
-    for frame in 0..frames {
-        let start = frame * frame_bytes;
-        let end = start + frame_bytes;
-        let mut count = 0usize;
-        for (offset, (a, b)) in left[start..end].iter().zip(&right[start..end]).enumerate() {
-            if a != b {
-                count += 1;
-                let pixel = offset / 3;
-                let x = pixel % width;
-                let y = pixel / width;
-                bbox.0 = bbox.0.min(x);
-                bbox.1 = bbox.1.min(y);
-                bbox.2 = bbox.2.max(x);
-                bbox.3 = bbox.3.max(y);
-            }
-        }
-        if count > 0 {
-            per_frame.push(format!("帧{frame}:{count}"));
-        }
-    }
-    let bbox_text = if bbox.0 == usize::MAX {
-        "无差异".to_string()
-    } else {
-        format!("bbox=({},{})-({},{})", bbox.0, bbox.1, bbox.2, bbox.3)
-    };
-    format!(
-        "差异帧[{}] {bbox_text}",
-        per_frame
-            .iter()
-            .take(6)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
-
-/// 诊断用：报告长度、首个差异位置与差异字节占比。
-fn diff_summary(left: &[u8], right: &[u8]) -> String {
-    let first = left
-        .iter()
-        .zip(right)
-        .position(|(a, b)| a != b)
-        .unwrap_or(left.len().min(right.len()));
-    let count = left.iter().zip(right).filter(|(a, b)| a != b).count();
-    format!(
-        "长度 {} vs {}，首个差异 @{}，差异 {} 字节（{:.3}%）",
-        left.len(),
-        right.len(),
-        first,
-        count,
-        count as f64 * 100.0 / left.len().max(1) as f64
-    )
 }
 
 fn run_ffmpeg_stdout(ffmpeg: &Path, path: &Path, args: Vec<std::ffi::OsString>) -> Vec<u8> {

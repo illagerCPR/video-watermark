@@ -701,6 +701,7 @@ impl GuiApp {
             hw_encoder: params.hw_encoder,
             hw_codec: params.hw_codec,
             hw_decode: params.hw_decode,
+            threads: None,
         };
         batch.running = true;
         batch.cancel = Some(token.clone());

@@ -58,6 +58,8 @@ pub struct BatchParams {
     pub hw_encoder: String,
     pub hw_codec: String,
     pub hw_decode: bool,
+    /// 编码器线程数；`None` 用默认（批量等价测试会固定为 1）。
+    pub threads: Option<usize>,
 }
 
 impl BatchParams {
@@ -70,6 +72,7 @@ impl BatchParams {
             hw_encoder: "auto".to_string(),
             hw_codec: "h264".to_string(),
             hw_decode: true,
+            threads: None,
         }
     }
 }
@@ -451,6 +454,7 @@ fn run_one(
         hw_encoder: params.hw_encoder.clone(),
         hw_codec: params.hw_codec.clone(),
         hw_decode: params.hw_decode,
+        threads: params.threads,
         ..EncodeSettings::default()
     };
     let options = ProcessOptions {

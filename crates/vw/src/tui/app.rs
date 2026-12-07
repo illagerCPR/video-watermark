@@ -967,6 +967,7 @@ impl TuiApp {
             hw_encoder: params.hw_encoder.clone(),
             hw_codec: params.hw_codec.clone(),
             hw_decode: params.hw_decode,
+            threads: None,
         };
 
         if let Some(state) = self.batch.as_mut() {
