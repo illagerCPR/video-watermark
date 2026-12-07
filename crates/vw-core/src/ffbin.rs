@@ -634,13 +634,13 @@ mod tests {
     }
 
     impl FakeProber {
-        fn set_runnable(&mut self, path: &str) {
-            self.runnable.push(PathBuf::from(path));
+        fn set_runnable(&mut self, path: &Path) {
+            self.runnable.push(path.to_path_buf());
         }
 
-        fn set_encoders(&mut self, path: &str, names: &[&str]) {
+        fn set_encoders(&mut self, path: &Path, names: &[&str]) {
             self.encoders.insert(
-                PathBuf::from(path),
+                path.to_path_buf(),
                 names.iter().map(|name| name.to_string()).collect(),
             );
         }
@@ -656,47 +656,63 @@ mod tests {
         }
     }
 
-    fn access(bundled: Option<&str>, system: Option<&str>) -> FakeAccess {
-        FakeAccess {
-            bundled: bundled.map(PathBuf::from),
-            system: system.map(PathBuf::from),
+    /// 构造平台相关的绝对路径（Windows 测试在 D: 盘工作区运行）。
+    fn abs(relative: &str) -> PathBuf {
+        let mut path = if cfg!(windows) {
+            PathBuf::from("C:\\")
+        } else {
+            PathBuf::from("/")
+        };
+        for part in relative.split('/').filter(|part| !part.is_empty()) {
+            path.push(part);
         }
+        path
+    }
+
+    fn abs_str(relative: &str) -> String {
+        abs(relative).to_string_lossy().into_owned()
+    }
+
+    fn access(bundled: Option<PathBuf>, system: Option<PathBuf>) -> FakeAccess {
+        FakeAccess { bundled, system }
     }
 
     #[test]
     fn explicit_internal_forces_bundled() {
         let prober = FakeProber::default();
+        let vendor = abs("vendor/ffmpeg");
         let info = resolve_with(
             Some("internal"),
             None,
-            &access(Some("/vendor/ffmpeg"), Some("/usr/bin/ffmpeg")),
+            &access(Some(vendor.clone()), Some(abs("usr/bin/ffmpeg"))),
             &prober,
             false,
         )
         .unwrap();
-        assert_eq!(info.exe, PathBuf::from("/vendor/ffmpeg"));
+        assert_eq!(info.exe, vendor);
         assert_eq!(info.source, FfbinSource::EmbeddedForced);
     }
 
     #[test]
     fn explicit_path_must_be_runnable() {
         let mut prober = FakeProber::default();
-        prober.set_runnable("/opt/ffmpeg");
+        let explicit = abs("opt/ffmpeg");
+        prober.set_runnable(&explicit);
         let info = resolve_with(
-            Some("/opt/ffmpeg"),
+            Some(&abs_str("opt/ffmpeg")),
             None,
-            &access(Some("/vendor/ffmpeg"), None),
+            &access(Some(abs("vendor/ffmpeg")), None),
             &prober,
             false,
         )
         .unwrap();
         assert_eq!(info.source, FfbinSource::Explicit);
-        assert_eq!(info.exe, PathBuf::from("/opt/ffmpeg"));
+        assert_eq!(info.exe, explicit);
 
         let err = resolve_with(
-            Some("/opt/missing"),
+            Some(&abs_str("opt/missing")),
             None,
-            &access(Some("/vendor/ffmpeg"), None),
+            &access(Some(abs("vendor/ffmpeg")), None),
             &prober,
             false,
         )
@@ -707,66 +723,71 @@ mod tests {
     #[test]
     fn explicit_beats_imageio_env() {
         let mut prober = FakeProber::default();
-        prober.set_runnable("/opt/ffmpeg");
+        let explicit = abs("opt/ffmpeg");
+        prober.set_runnable(&explicit);
         let info = resolve_with(
-            Some("/opt/ffmpeg"),
-            Some("/imageio/ffmpeg"),
-            &access(Some("/vendor/ffmpeg"), None),
+            Some(&abs_str("opt/ffmpeg")),
+            Some(&abs_str("imageio/ffmpeg")),
+            &access(Some(abs("vendor/ffmpeg")), None),
             &prober,
             false,
         )
         .unwrap();
-        assert_eq!(info.exe, PathBuf::from("/opt/ffmpeg"));
+        assert_eq!(info.exe, explicit);
         assert_eq!(info.source, FfbinSource::Explicit);
     }
 
     #[test]
     fn imageio_env_is_respected_when_no_explicit() {
         let prober = FakeProber::default();
+        let imageio = abs("imageio/ffmpeg");
         let info = resolve_with(
             None,
-            Some("/imageio/ffmpeg"),
-            &access(Some("/vendor/ffmpeg"), None),
+            Some(&abs_str("imageio/ffmpeg")),
+            &access(Some(abs("vendor/ffmpeg")), None),
             &prober,
             false,
         )
         .unwrap();
-        assert_eq!(info.exe, PathBuf::from("/imageio/ffmpeg"));
+        assert_eq!(info.exe, imageio);
         assert_eq!(info.source, FfbinSource::ImageioEnv);
     }
 
     #[test]
     fn auto_prefers_bundled_with_hw_encoders() {
         let mut prober = FakeProber::default();
-        prober.set_encoders("/vendor/ffmpeg", &["h264_nvenc", "libx264"]);
-        prober.set_encoders("/usr/bin/ffmpeg", &["h264_nvenc", "hevc_qsv"]);
-        prober.set_runnable("/usr/bin/ffmpeg");
+        let vendor = abs("vendor/ffmpeg");
+        let system = abs("usr/bin/ffmpeg");
+        prober.set_encoders(&vendor, &["h264_nvenc", "libx264"]);
+        prober.set_encoders(&system, &["h264_nvenc", "hevc_qsv"]);
+        prober.set_runnable(&system);
         let info = resolve_with(
             None,
             None,
-            &access(Some("/vendor/ffmpeg"), Some("/usr/bin/ffmpeg")),
+            &access(Some(vendor.clone()), Some(system)),
             &prober,
             false,
         )
         .unwrap();
-        assert_eq!(info.exe, PathBuf::from("/vendor/ffmpeg"));
+        assert_eq!(info.exe, vendor);
         assert_eq!(info.source, FfbinSource::Embedded);
     }
 
     #[test]
     fn auto_switches_to_system_when_it_gains_hw_encoders() {
         let mut prober = FakeProber::default();
-        prober.set_encoders("/usr/bin/ffmpeg", &["h264_nvenc"]);
-        prober.set_runnable("/usr/bin/ffmpeg");
+        let system = abs("usr/bin/ffmpeg");
+        prober.set_encoders(&system, &["h264_nvenc"]);
+        prober.set_runnable(&system);
         let info = resolve_with(
             None,
             None,
-            &access(Some("/vendor/ffmpeg"), Some("/usr/bin/ffmpeg")),
+            &access(Some(abs("vendor/ffmpeg")), Some(system.clone())),
             &prober,
             false,
         )
         .unwrap();
-        assert_eq!(info.exe, PathBuf::from("/usr/bin/ffmpeg"));
+        assert_eq!(info.exe, system);
         assert_eq!(info.source, FfbinSource::SystemAuto);
         assert!(info.note.contains("h264_nvenc"));
     }
@@ -774,11 +795,12 @@ mod tests {
     #[test]
     fn auto_keeps_bundled_when_system_adds_nothing() {
         let mut prober = FakeProber::default();
-        prober.set_runnable("/usr/bin/ffmpeg");
+        let system = abs("usr/bin/ffmpeg");
+        prober.set_runnable(&system);
         let info = resolve_with(
             None,
             None,
-            &access(Some("/vendor/ffmpeg"), Some("/usr/bin/ffmpeg")),
+            &access(Some(abs("vendor/ffmpeg")), Some(system)),
             &prober,
             false,
         )
@@ -790,15 +812,9 @@ mod tests {
     #[test]
     fn auto_uses_system_when_embedded_missing() {
         let mut prober = FakeProber::default();
-        prober.set_runnable("/usr/bin/ffmpeg");
-        let info = resolve_with(
-            None,
-            None,
-            &access(None, Some("/usr/bin/ffmpeg")),
-            &prober,
-            false,
-        )
-        .unwrap();
+        let system = abs("usr/bin/ffmpeg");
+        prober.set_runnable(&system);
+        let info = resolve_with(None, None, &access(None, Some(system)), &prober, false).unwrap();
         assert_eq!(info.source, FfbinSource::SystemAuto);
     }
 
