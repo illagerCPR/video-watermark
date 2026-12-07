@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::cli;
 use vw_core::VERSION;
 use vw_core::encoder::{self, IdentityFilter, ProcessOptions};
 use vw_core::ffbin;
@@ -13,29 +14,14 @@ use vw_core::probe;
 use vw_core::subproc;
 
 /// 运行主程序，返回进程退出码。
+///
+/// 无参数时对应 0.x 的"启动 GUI"；GUI 在 M7 落地，当前先打印帮助。
 pub fn run(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("--version" | "-V") => {
-            println!("video-watermark {VERSION}");
-            0
-        }
-        Some("--help" | "-h") => {
-            print_help();
-            0
-        }
-        Some("--selftest") => selftest(),
-        Some(other) => {
-            eprintln!("未知参数：{other}");
-            eprintln!(
-                "（v1.0.0 重写中，CLI/TUI/GUI 将于 M3/M6/M7 落地；当前可用：--version --help --selftest）"
-            );
-            2
-        }
-        None => {
-            print_help();
-            0
-        }
+    if args.is_empty() {
+        print_help();
+        return 0;
     }
+    cli::run(args)
 }
 
 fn print_help() {
@@ -44,9 +30,9 @@ fn print_help() {
     println!("用法：");
     println!("  video-watermark                 启动图形界面（M7）");
     println!("  video-watermark --tui           启动终端界面（M6）");
-    println!("  video-watermark --input <in> --output <out> ...  命令行处理（M3）");
+    println!("  video-watermark --input <in> --output <out> [选项]   命令行处理");
     println!("  video-watermark --selftest      打包自检（内置 ffmpeg + 编码链路）");
-    println!("  video-watermark --version       显示版本");
+    println!("  video-watermark --help          查看全部命令行参数");
     println!();
     println!("环境变量：");
     println!("  VIDEO_WATERMARK_FFMPEG=<路径|internal>   指定 ffmpeg 二进制");
@@ -57,7 +43,7 @@ fn print_help() {
 // 自检（打包完整性 + 端到端编码链路）
 // ---------------------------------------------------------------------------
 
-fn selftest() -> i32 {
+pub(crate) fn selftest() -> i32 {
     println!("VideoWatermark 自检 v{VERSION}");
     let mut ok = true;
 
@@ -169,7 +155,7 @@ fn run_pipeline(exe: &Path, sample: &Path, output: &Path) -> Result<(), String> 
         progress: None,
     };
     let stats =
-        encoder::process(options, &mut IdentityFilter).map_err(|err| format!("编码失败：{err}"))?;
+        encoder::process(options, &IdentityFilter).map_err(|err| format!("编码失败：{err}"))?;
 
     let size = std::fs::metadata(output)
         .map_err(|err| format!("读取输出文件失败：{err}"))?

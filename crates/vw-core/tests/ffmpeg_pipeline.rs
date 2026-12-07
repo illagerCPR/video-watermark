@@ -117,7 +117,7 @@ fn sample_roundtrip_preserves_audio() {
             cancel: None,
             progress: None,
         },
-        &mut IdentityFilter,
+        &IdentityFilter,
     )
     .expect("编码流程成功");
 
@@ -169,7 +169,7 @@ fn cancel_midway_stops_and_cleans_temp_files() {
                 }
             })),
         },
-        &mut IdentityFilter,
+        &IdentityFilter,
     );
 
     match result {
@@ -208,7 +208,7 @@ fn cancelled_before_start_returns_immediately() {
             cancel: Some(token),
             progress: None,
         },
-        &mut IdentityFilter,
+        &IdentityFilter,
     );
     assert!(matches!(
         result,
@@ -272,7 +272,7 @@ fn audio_copy_falls_back_to_aac_for_incompatible_container() {
             cancel: None,
             progress: None,
         },
-        &mut IdentityFilter,
+        &IdentityFilter,
     )
     .expect("编码 + 音频回退成功");
 

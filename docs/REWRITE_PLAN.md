@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M1、M2 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览），M3 待开始
+> 状态：M1–M3 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线），M4 待开始
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -79,7 +79,7 @@ docs/            # 架构、发布等开发者文档
 | M0 | 分支归档、GPL LICENSE、Cargo 工作区、规范与 CI 骨架 | `cargo build` 通过；`old` 分支可检出旧版 | ✅ |
 | M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ✅ |
 | M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ✅ |
-| M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ⬜ |
+| M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ✅ |
 | M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ⬜ |
 | M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ⬜ |
 | M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ⬜ |
@@ -126,6 +126,30 @@ docs/            # 架构、发布等开发者文档
   同参数与旧 Pillow 实现对照：墨迹包围盒一致，像素级 IoU 0.6~0.8（字体 hinting、
   缩放滤波差异，符合第 5 节"允许差异"）。
 
+## 6.3 M3 落地要点
+
+- `vw-core::config::set_field`：`--set k=v` 按旧版 `_coerce` 规则转换——字符串布尔
+  白名单（其余为 false）、整数不接受小数、颜色 `r,g,b`、字号/间距至少 1、
+  透明度夹到 0~255；未知字段报错。`end_sec=none/null` 为额外扩展。
+- `vw-core::encoder`：`EncodeSettings` 增加 `scale` 与 `parallel`；`output_size`
+  用银行家舍入（同 Python `round`）后再对齐偶数；`FrameFilter::apply` 改为
+  `&self` 并要求 `Send + Sync`，供多 worker 共享。
+- 并行流水线：主线程读帧 → `N` 个 worker 并行合成 → 写线程按帧序号保序编码；
+  `crossbeam-channel` 有界队列（`workers * 2`）做背压，进度在写线程单调推进；
+  取消优先返回已完成帧数（取消会终止子进程，写线程错误只是副作用）。
+  `--parallel 0` 自动（2~4 个 worker，按 CPU）、`1` 串行、`N` 指定。
+- `crates/vw/src/cli.rs`：完整复刻旧 CLI 参数（input/output/tui/config/mode/kind/
+  text/image/angle/trajectory/set/crf/preset/scale/hw-encoder/hw-codec/
+  no-hw-decode/parallel/ffmpeg/print-config/selftest）。`--ffmpeg` 先写
+  `VIDEO_WATERMARK_FFMPEG`；输出 `ffmpeg: … [来源]`、输入信息、`\r` 进度行与
+  `完成: … (编码器: libx264)`；配置错误退出 1、用法错误退出 2。
+- 验证：74 个库单测 + 5 个 CLI 单测 + 9 个 CLI 集成用例 + M1/M2 端到端；
+  覆盖默认值/覆盖优先级、`--set` 合法性、退出码、缩放、选音轨，以及
+  「平铺文字」和「缩放+移动图片+自转」两条路径的串并输出**逐字节一致**。
+- 阶段性差异（后续里程碑补齐）：`--tui` 提示 M6；显式 `--hw-encoder
+  nvenc/qsv/amf/d3d12va/mf` 提示 M4（`auto/none` 走 CPU）；无参数时打印帮助，
+  GUI 在 M7 落地。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
@@ -145,3 +169,4 @@ docs/            # 架构、发布等开发者文档
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩内嵌后约 69MB，release 单文件约 67MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM，故采用压缩嵌入；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |
+| M3 至 M4 之间 CLI 硬件参数不可用 | 显式 `--hw-encoder` 返回明确错误（不静默回退）；`auto/none` 始终可用，M4 接上映射后移除提示 |

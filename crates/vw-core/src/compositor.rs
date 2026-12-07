@@ -192,7 +192,7 @@ impl WatermarkFilter {
 }
 
 impl FrameFilter for WatermarkFilter {
-    fn apply(&mut self, frame: &mut [u8], meta: FrameMeta) -> Result<(), String> {
+    fn apply(&self, frame: &mut [u8], meta: FrameMeta) -> Result<(), String> {
         self.compositor
             .apply(frame, meta.timestamp)
             .map_err(|err| err.to_string())
@@ -371,7 +371,7 @@ mod tests {
             angle: 0.0,
             ..WatermarkConfig::default()
         };
-        let mut filter = WatermarkFilter::new(&cfg, 160, 90).expect("过滤器");
+        let filter = WatermarkFilter::new(&cfg, 160, 90).expect("过滤器");
         let meta = FrameMeta {
             index: 3,
             timestamp: 0.2,

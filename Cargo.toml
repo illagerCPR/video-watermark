@@ -49,6 +49,10 @@ tiny-skia = "0.11.4"
 ab_glyph = "0.2.32"
 # 系统字体枚举与家族名解析（递归扫描字体目录）
 fontdb = "0.24.0"
+# 命令行参数解析
+clap = { version = "4.6.10", features = ["derive"] }
+# 并行帧流水线的有界通道（背压）
+crossbeam-channel = "0.5.17"
 # Windows 控制台附加、隐藏子进程窗口、终止子进程
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

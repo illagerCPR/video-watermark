@@ -17,6 +17,7 @@ image.workspace = true
 tiny-skia.workspace = true
 ab_glyph.workspace = true
 fontdb.workspace = true
+crossbeam-channel.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

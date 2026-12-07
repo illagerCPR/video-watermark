@@ -100,7 +100,7 @@ fn encode_with_filter(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
-    filter: &mut dyn vw_core::encoder::FrameFilter,
+    filter: &dyn vw_core::encoder::FrameFilter,
 ) -> encoder::ProcessStats {
     let mut options = ProcessOptions::new(ffmpeg, input, output);
     options.settings = EncodeSettings {
@@ -136,7 +136,7 @@ fn watermark_roundtrip_keeps_frames_and_audio() {
     let plain = dir.path().join("plain.mp4");
     let marked = dir.path().join("marked.mp4");
 
-    let plain_stats = encode_with_filter(&ffmpeg, &input, &plain, &mut IdentityFilter);
+    let plain_stats = encode_with_filter(&ffmpeg, &input, &plain, &IdentityFilter);
 
     let cfg = WatermarkConfig {
         text: "M2".to_string(),
@@ -150,9 +150,9 @@ fn watermark_roundtrip_keeps_frames_and_audio() {
         end_sec: None,
         ..WatermarkConfig::default()
     };
-    let mut filter =
+    let filter =
         WatermarkFilter::new(&cfg, plain_stats.width, plain_stats.height).expect("水印过滤器");
-    let marked_stats = encode_with_filter(&ffmpeg, &input, &marked, &mut filter);
+    let marked_stats = encode_with_filter(&ffmpeg, &input, &marked, &filter);
 
     assert_eq!(plain_stats.frames, marked_stats.frames, "帧数应保持不变");
     assert_eq!(plain_stats.width, marked_stats.width);
@@ -180,6 +180,65 @@ fn watermark_roundtrip_keeps_frames_and_audio() {
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(".vw_tmp_"))
         .collect();
     assert!(leftovers.is_empty(), "不应残留临时文件");
+}
+
+#[test]
+fn serial_and_parallel_match_with_scale_motion_and_rotation() {
+    let Some(ffmpeg) = embedded_ffmpeg() else {
+        return;
+    };
+    let dir = TempDir::new("pipeline_matrix");
+    let input = dir.path().join("sample.mp4");
+    encoder::generate_sample_video(&ffmpeg, &input, (320, 180), 0.8, 15, true).expect("生成样片");
+
+    let logo_path = dir.path().join("logo.png");
+    image::RgbaImage::from_pixel(90, 60, image::Rgba([255, 40, 40, 255]))
+        .save(&logo_path)
+        .expect("写入测试 logo");
+
+    let cfg = WatermarkConfig {
+        kind: vw_core::config::KIND_IMAGE.to_string(),
+        image_path: logo_path.display().to_string(),
+        mode: MODE_MOTION.to_string(),
+        trajectory: "figure8".to_string(),
+        motion_scale: 0.2,
+        motion_rotate: true,
+        start_sec: 0.1,
+        end_sec: Some(0.7),
+        ..WatermarkConfig::default()
+    };
+
+    let mut outputs = Vec::new();
+    for (name, parallel) in [("serial", 1usize), ("parallel", 4usize)] {
+        let output = dir.path().join(format!("{name}.mp4"));
+        let settings = EncodeSettings {
+            scale: 0.5,
+            parallel,
+            hw_decode: false,
+            ..EncodeSettings::default()
+        };
+        let filter = WatermarkFilter::new(&cfg, 160, 90).expect("水印过滤器");
+        let options = ProcessOptions {
+            ffmpeg: &ffmpeg,
+            input: &input,
+            output: &output,
+            settings,
+            cancel: None,
+            progress: None,
+        };
+        let stats = encoder::process(options, &filter).expect("编码应成功");
+        assert_eq!((stats.width, stats.height), (160, 90));
+        assert_eq!(stats.frames, 12);
+        outputs.push(output);
+    }
+
+    let serial = fs::read(&outputs[0]).expect("读取串行输出");
+    let parallel = fs::read(&outputs[1]).expect("读取并行输出");
+    assert!(serial == parallel, "缩放+移动+旋转路径串并输出不一致");
+
+    let meta = probe::probe(&ffmpeg, &outputs[0]).expect("探测输出");
+    assert_eq!((meta.width, meta.height), (160, 90));
+    assert!(meta.has_audio, "输出应保留音轨");
 }
 
 #[test]

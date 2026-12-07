@@ -170,6 +170,50 @@ impl WatermarkConfig {
         serde_json::to_string_pretty(self).expect("配置结构总是可以序列化")
     }
 
+    /// 按旧版 `--set k=v` 的类型转换规则设置单个字段。
+    ///
+    /// 字段名与旧版 `WatermarkConfig` 一致；颜色用 `255,255,255`，
+    /// 布尔接受 `1/true/yes/on`（其余字符串为 `false`）。
+    pub fn set_field(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
+        match key {
+            "kind" => self.kind = value.to_string(),
+            "text" => self.text = value.to_string(),
+            "image_path" => self.image_path = value.to_string(),
+            "font_name" => self.font_name = value.to_string(),
+            "font_size" => self.font_size = text_int("font_size", value)?.max(1) as u32,
+            "text_color" => self.text_color = text_color("text_color", value)?,
+            "text_opacity" => self.text_opacity = text_u8("text_opacity", value)?,
+            "stroke_width" => {
+                self.stroke_width = text_int("stroke_width", value)?.max(0) as u32;
+            }
+            "stroke_color" => self.stroke_color = text_color("stroke_color", value)?,
+            "img_scale" => self.img_scale = text_float("img_scale", value)?,
+            "img_opacity" => self.img_opacity = text_u8("img_opacity", value)?,
+            "img_radius" => self.img_radius = text_int("img_radius", value)?.max(0) as u32,
+            "mode" => self.mode = value.to_string(),
+            "angle" => self.angle = text_float("angle", value)?,
+            "tile_dx" => self.tile_dx = text_int("tile_dx", value)?.max(1) as u32,
+            "tile_dy" => self.tile_dy = text_int("tile_dy", value)?.max(1) as u32,
+            "offset_x" => self.offset_x = text_int("offset_x", value)? as i32,
+            "offset_y" => self.offset_y = text_int("offset_y", value)? as i32,
+            "trajectory" => self.trajectory = value.to_string(),
+            "speed" => self.speed = text_float("speed", value)?,
+            "motion_scale" => self.motion_scale = text_float("motion_scale", value)?,
+            "motion_opacity" => self.motion_opacity = text_u8("motion_opacity", value)?,
+            "motion_rotate" => self.motion_rotate = text_bool(value),
+            "start_sec" => self.start_sec = text_float("start_sec", value)?,
+            // 旧版只能设数值；这里额外接受 none/null 便于清空结束时间。
+            "end_sec" => {
+                self.end_sec = match value.trim().to_ascii_lowercase().as_str() {
+                    "none" | "null" | "" => None,
+                    _ => Some(text_float("end_sec", value)?),
+                }
+            }
+            _ => return Err(ConfigError::UnknownField(key.to_string())),
+        }
+        Ok(())
+    }
+
     fn from_object(raw: &Map<String, Value>) -> Result<Self, ConfigError> {
         let d = Self::default();
         Ok(Self {
@@ -212,6 +256,59 @@ pub enum ConfigError {
     Json(#[from] serde_json::Error),
     #[error("配置字段 {field} 的取值无效：{value}")]
     InvalidField { field: &'static str, value: String },
+    #[error("未知配置字段：{0}")]
+    UnknownField(String),
+}
+
+fn text_int(field: &'static str, value: &str) -> Result<i64, ConfigError> {
+    // 与旧版 `int(value)` 一致：不接受小数。
+    value
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| ConfigError::InvalidField {
+            field,
+            value: value.to_string(),
+        })
+}
+
+fn text_float(field: &'static str, value: &str) -> Result<f64, ConfigError> {
+    value
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| ConfigError::InvalidField {
+            field,
+            value: value.to_string(),
+        })
+}
+
+fn text_u8(field: &'static str, value: &str) -> Result<u8, ConfigError> {
+    Ok(text_int(field, value)?.clamp(0, 255) as u8)
+}
+
+fn text_bool(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn text_color(field: &'static str, value: &str) -> Result<[u8; 3], ConfigError> {
+    let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return Err(ConfigError::InvalidField {
+            field,
+            value: value.to_string(),
+        });
+    }
+    let mut rgb = [0u8; 3];
+    for (index, part) in parts.iter().enumerate() {
+        let channel = part.parse::<i64>().map_err(|_| ConfigError::InvalidField {
+            field,
+            value: value.to_string(),
+        })?;
+        rgb[index] = channel.clamp(0, 255) as u8;
+    }
+    Ok(rgb)
 }
 
 fn invalid(field: &'static str, value: &Value) -> ConfigError {
@@ -517,6 +614,70 @@ mod tests {
                 field: "tile_dx",
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn set_field_coerces_like_legacy_cli() {
+        let mut cfg = WatermarkConfig::default();
+        cfg.set_field("text", "机密\n文件").unwrap();
+        cfg.set_field("mode", "motion").unwrap();
+        cfg.set_field("font_size", "72").unwrap();
+        cfg.set_field("text_color", "1, 300, -5").unwrap();
+        cfg.set_field("text_opacity", "999").unwrap();
+        cfg.set_field("angle", "-45.5").unwrap();
+        cfg.set_field("trajectory", "infinity").unwrap();
+        cfg.set_field("speed", "2").unwrap();
+        cfg.set_field("motion_rotate", "yes").unwrap();
+        cfg.set_field("start_sec", "1.5").unwrap();
+        cfg.set_field("end_sec", "9").unwrap();
+        cfg.set_field("tile_dx", "-3").unwrap();
+        cfg.set_field("stroke_width", "-2").unwrap();
+
+        assert_eq!(cfg.text, "机密\n文件");
+        assert_eq!(cfg.mode, "motion");
+        assert_eq!(cfg.font_size, 72);
+        assert_eq!(cfg.text_color, [1, 255, 0]);
+        assert_eq!(cfg.text_opacity, 255);
+        assert_eq!(cfg.angle, -45.5);
+        assert_eq!(cfg.trajectory, "infinity");
+        assert_eq!(cfg.speed, 2.0);
+        assert!(cfg.motion_rotate);
+        assert_eq!(cfg.start_sec, 1.5);
+        assert_eq!(cfg.end_sec, Some(9.0));
+        assert_eq!(cfg.tile_dx, 1);
+        assert_eq!(cfg.stroke_width, 0);
+
+        cfg.set_field("end_sec", "none").unwrap();
+        assert_eq!(cfg.end_sec, None);
+        cfg.set_field("motion_rotate", "no").unwrap();
+        assert!(!cfg.motion_rotate);
+    }
+
+    #[test]
+    fn set_field_rejects_unknown_and_malformed_values() {
+        let mut cfg = WatermarkConfig::default();
+        assert!(matches!(
+            cfg.set_field("no_such_field", "1"),
+            Err(ConfigError::UnknownField(name)) if name == "no_such_field"
+        ));
+        assert!(matches!(
+            cfg.set_field("font_size", "48.5"),
+            Err(ConfigError::InvalidField {
+                field: "font_size",
+                ..
+            })
+        ));
+        assert!(matches!(
+            cfg.set_field("text_color", "255,0"),
+            Err(ConfigError::InvalidField {
+                field: "text_color",
+                ..
+            })
+        ));
+        assert!(matches!(
+            cfg.set_field("speed", "fast"),
+            Err(ConfigError::InvalidField { field: "speed", .. })
         ));
     }
 

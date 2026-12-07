@@ -16,13 +16,17 @@
 //! 尺寸只对齐到偶数（yuv420p 要求）；奇数尺寸由 ffmpeg 的 scale 滤镜
 //! 补一像素，保持与旧版"不拉伸"的语义一致。
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crossbeam_channel::bounded;
 
 use crate::probe::{self, ProbeError};
 use crate::subproc::{self, CancelToken, ChildRegistration};
@@ -47,6 +51,10 @@ pub struct EncodeSettings {
     pub out_fps: Option<f64>,
     /// 是否尝试硬件解码（`-hwaccel auto`，失败自动回退软解）。
     pub hw_decode: bool,
+    /// 输出缩放比例（1.0 = 原尺寸；结果对齐到偶数）。
+    pub scale: f64,
+    /// 帧流水线 worker 数：0 = 自动、1 = 串行、`N` = 指定。
+    pub parallel: usize,
 }
 
 impl Default for EncodeSettings {
@@ -57,6 +65,8 @@ impl Default for EncodeSettings {
             pix_fmt: "yuv420p".to_string(),
             out_fps: None,
             hw_decode: true,
+            scale: 1.0,
+            parallel: 0,
         }
     }
 }
@@ -73,17 +83,20 @@ pub struct FrameMeta {
     pub fps: f64,
 }
 
-/// 逐帧处理器：M1 只透传，M2 接入水印合成。
-pub trait FrameFilter {
+/// 逐帧处理器。
+///
+/// 并行流水线会在多个 worker 线程中**共享**同一个过滤器，因此 `apply`
+/// 接收 `&self`，实现类型必须 `Send + Sync`（合成器本身只读，天然满足）。
+pub trait FrameFilter: Send + Sync {
     /// 原地处理一帧 rgb24 数据。
-    fn apply(&mut self, frame: &mut [u8], meta: FrameMeta) -> Result<(), String>;
+    fn apply(&self, frame: &mut [u8], meta: FrameMeta) -> Result<(), String>;
 }
 
 /// 不做任何处理的过滤器（自检与测试使用）。
 pub struct IdentityFilter;
 
 impl FrameFilter for IdentityFilter {
-    fn apply(&mut self, _frame: &mut [u8], _meta: FrameMeta) -> Result<(), String> {
+    fn apply(&self, _frame: &mut [u8], _meta: FrameMeta) -> Result<(), String> {
         Ok(())
     }
 }
@@ -97,7 +110,7 @@ pub struct ProcessOptions<'a> {
     /// 取消令牌（`None` 表示不可取消）。
     pub cancel: Option<CancelToken>,
     /// 进度回调 `(已完成帧数, 预计总帧数)`；总帧数为 0 表示未知。
-    pub progress: Option<Box<dyn FnMut(u64, u64) + 'a>>,
+    pub progress: Option<Box<dyn FnMut(u64, u64) + Send + 'a>>,
 }
 
 impl<'a> ProcessOptions<'a> {
@@ -146,12 +159,24 @@ pub enum EncodeError {
     Cancelled { done: u64, total: u64 },
 }
 
+/// 计算输出尺寸：`scale` 先四舍五入，再对齐到偶数（yuv420p 要求）。
+pub fn output_size(width: u32, height: u32, scale: f64) -> (u32, u32) {
+    let scaled = |value: u32| {
+        if scale.is_finite() && scale != 0.0 && (scale - 1.0).abs() > 1e-9 {
+            ((value as f64 * scale).round_ties_even() as i64).max(2) as u32
+        } else {
+            value
+        }
+    };
+    (even_up(scaled(width)), even_up(scaled(height)))
+}
+
 /// 执行一次完整编码：读帧 -> 过滤 -> 写帧 -> 合并音轨。
 ///
 /// 取消或失败时不留下临时文件；成功时只留下 `output`。
 pub fn process(
     options: ProcessOptions<'_>,
-    filter: &mut dyn FrameFilter,
+    filter: &dyn FrameFilter,
 ) -> Result<ProcessStats, EncodeError> {
     let ProcessOptions {
         ffmpeg,
@@ -159,7 +184,7 @@ pub fn process(
         output,
         settings,
         cancel,
-        mut progress,
+        progress,
     } = options;
     let cancel = cancel.unwrap_or_default();
 
@@ -169,9 +194,7 @@ pub fn process(
         return Err(EncodeError::Cancelled { done: 0, total });
     }
 
-    // 尺寸只对齐到偶数，不改变画面内容比例。
-    let out_w = even_up(media.width);
-    let out_h = even_up(media.height);
+    let (out_w, out_h) = output_size(media.width, media.height, settings.scale);
     let fps = settings.out_fps.unwrap_or(media.fps);
     if !(fps.is_finite() && fps > 0.0) {
         return Err(EncodeError::Encoder(format!(
@@ -203,7 +226,7 @@ pub fn process(
         &cancel,
         filter,
         &mut writer,
-        progress.as_deref_mut(),
+        progress,
     );
     // writer 必须先关闭（ffmpeg 收尾），之后才能安全删除临时文件。
     let finish_result = writer.finish();
@@ -258,6 +281,20 @@ pub fn process(
     }
 }
 
+/// 并行流水线的 worker 数：0 = 自动（2~4，按 CPU 核数），1 = 串行，N = 指定。
+fn worker_count(parallel: usize) -> usize {
+    if parallel > 1 {
+        parallel
+    } else if parallel == 1 {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(2)
+            .clamp(2, 4)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn transcode(
     ffmpeg: &Path,
@@ -270,56 +307,125 @@ fn transcode(
     total: u64,
     settings: &EncodeSettings,
     cancel: &CancelToken,
-    filter: &mut dyn FrameFilter,
+    filter: &dyn FrameFilter,
     writer: &mut RawFrameWriter,
-    mut progress: Option<&mut (dyn FnMut(u64, u64) + '_)>,
+    progress: Option<Box<dyn FnMut(u64, u64) + Send + '_>>,
 ) -> Result<u64, EncodeError> {
     let frame_len = frame_len(out_w, out_h)?;
     let mut frame = vec![0u8; frame_len];
+    let (mut reader, state) = open_reader(
+        ffmpeg,
+        input,
+        in_w,
+        in_h,
+        out_w,
+        out_h,
+        settings.hw_decode,
+        cancel,
+        &mut frame,
+    )?;
 
-    // 硬件解码只在首帧成功时采用；失败/无帧则重开纯软件解码。
-    let (mut reader, mut state) = if settings.hw_decode {
-        match RawFrameReader::open(ffmpeg, input, in_w, in_h, out_w, out_h, true, cancel) {
-            Ok(mut hw_reader) => {
-                let first = hw_reader.read_frame(&mut frame);
-                if matches!(first, Ok(true)) {
-                    (hw_reader, first)
-                } else {
-                    let _ = hw_reader.finish();
-                    let mut sw_reader = RawFrameReader::open(
-                        ffmpeg, input, in_w, in_h, out_w, out_h, false, cancel,
-                    )?;
-                    let first = sw_reader.read_frame(&mut frame);
-                    (sw_reader, first)
-                }
-            }
-            Err(_) => {
-                let mut sw_reader =
-                    RawFrameReader::open(ffmpeg, input, in_w, in_h, out_w, out_h, false, cancel)?;
-                let first = sw_reader.read_frame(&mut frame);
-                (sw_reader, first)
-            }
-        }
+    let workers = worker_count(settings.parallel);
+    let outcome = if workers > 1 {
+        run_pipelined(
+            &mut reader,
+            state,
+            frame,
+            out_w,
+            out_h,
+            fps,
+            total,
+            cancel,
+            filter,
+            writer,
+            progress,
+            workers,
+        )
     } else {
-        let mut sw_reader =
-            RawFrameReader::open(ffmpeg, input, in_w, in_h, out_w, out_h, false, cancel)?;
-        let first = sw_reader.read_frame(&mut frame);
-        (sw_reader, first)
+        run_serial(
+            &mut reader,
+            state,
+            frame,
+            out_w,
+            out_h,
+            fps,
+            total,
+            cancel,
+            filter,
+            writer,
+            progress,
+        )
     };
 
+    let finish_result = reader.finish().map_err(EncodeError::Read);
+    match outcome {
+        Ok(done) => {
+            finish_result?;
+            if done == 0 {
+                return Err(EncodeError::Read("未从输入读取到任何视频帧".to_string()));
+            }
+            Ok(done)
+        }
+        Err(err) => {
+            let _ = finish_result;
+            Err(err)
+        }
+    }
+}
+
+/// 打开读取器；硬件解码首帧失败时回退纯软件解码。
+#[allow(clippy::too_many_arguments)]
+fn open_reader(
+    ffmpeg: &Path,
+    input: &Path,
+    in_w: u32,
+    in_h: u32,
+    out_w: u32,
+    out_h: u32,
+    hw_decode: bool,
+    cancel: &CancelToken,
+    frame: &mut [u8],
+) -> Result<(RawFrameReader, Result<bool, String>), EncodeError> {
+    if hw_decode
+        && let Ok(mut reader) =
+            RawFrameReader::open(ffmpeg, input, in_w, in_h, out_w, out_h, true, cancel)
+    {
+        let first = reader.read_frame(frame);
+        if matches!(first, Ok(true)) {
+            return Ok((reader, first));
+        }
+        let _ = reader.finish();
+    }
+    let mut reader = RawFrameReader::open(ffmpeg, input, in_w, in_h, out_w, out_h, false, cancel)?;
+    let first = reader.read_frame(frame);
+    Ok((reader, first))
+}
+
+/// 串行：读帧 -> 合成 -> 写入（`--parallel 1`，旧版行为）。
+#[allow(clippy::too_many_arguments)]
+fn run_serial(
+    reader: &mut RawFrameReader,
+    initial_state: Result<bool, String>,
+    mut frame: Vec<u8>,
+    out_w: u32,
+    out_h: u32,
+    fps: f64,
+    total: u64,
+    cancel: &CancelToken,
+    filter: &dyn FrameFilter,
+    writer: &mut RawFrameWriter,
+    mut progress: Option<Box<dyn FnMut(u64, u64) + Send + '_>>,
+) -> Result<u64, EncodeError> {
     let mut done = 0u64;
+    let mut state = initial_state;
     loop {
         if cancel.is_cancelled() {
-            let _ = reader.finish();
             return Err(EncodeError::Cancelled { done, total });
         }
         match state {
             Ok(true) => {}
             Ok(false) => break,
-            Err(err) => {
-                let _ = reader.finish();
-                return Err(EncodeError::Read(err));
-            }
+            Err(err) => return Err(EncodeError::Read(err)),
         }
 
         let meta = FrameMeta {
@@ -329,15 +435,10 @@ fn transcode(
             height: out_h,
             fps,
         };
-        if let Err(err) = filter.apply(&mut frame, meta) {
-            let _ = reader.finish();
-            return Err(EncodeError::Filter(err));
-        }
-        if let Err(err) = writer.write_frame(&frame) {
-            let _ = reader.finish();
-            return Err(EncodeError::Write(err));
-        }
-
+        filter
+            .apply(&mut frame, meta)
+            .map_err(EncodeError::Filter)?;
+        writer.write_frame(&frame).map_err(EncodeError::Write)?;
         done += 1;
         if let Some(callback) = progress.as_mut() {
             callback(done, total);
@@ -345,10 +446,143 @@ fn transcode(
         // 回调里可能置位取消；循环顶部会立即处理，避免继续阻塞读帧。
         state = reader.read_frame(&mut frame);
     }
+    Ok(done)
+}
 
-    reader.finish().map_err(EncodeError::Read)?;
-    if done == 0 {
-        return Err(EncodeError::Read("未从输入读取到任何视频帧".to_string()));
+/// 并行流水线：主线程读帧 -> N 个 worker 并行合成 -> 写线程按序编码。
+///
+/// 有界队列做背压，内存占用封顶；写线程按帧序号保序输出，进度在写线程
+/// 推进（单调递增）。相同输入下与串行路径输出字节一致。
+#[allow(clippy::too_many_arguments)]
+fn run_pipelined(
+    reader: &mut RawFrameReader,
+    initial_state: Result<bool, String>,
+    initial_frame: Vec<u8>,
+    out_w: u32,
+    out_h: u32,
+    fps: f64,
+    total: u64,
+    cancel: &CancelToken,
+    filter: &dyn FrameFilter,
+    writer: &mut RawFrameWriter,
+    mut progress: Option<Box<dyn FnMut(u64, u64) + Send + '_>>,
+    workers: usize,
+) -> Result<u64, EncodeError> {
+    let frame_len = frame_len(out_w, out_h)?;
+    let (raw_tx, raw_rx) = bounded::<(u64, Vec<u8>)>(workers * 2);
+    let (out_tx, out_rx) = bounded::<(u64, Vec<u8>)>(workers * 2);
+    let worker_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+    let (read_error, cancelled, writer_result) = thread::scope(|scope| {
+        let writer_handle = scope.spawn(|| -> (u64, Option<String>) {
+            let mut pending: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+            let mut next = 0u64;
+            let mut done = 0u64;
+            while let Ok((sequence, bytes)) = out_rx.recv() {
+                pending.insert(sequence, bytes);
+                while let Some(bytes) = pending.remove(&next) {
+                    if let Err(message) = writer.write_frame(&bytes) {
+                        // 取消时会先杀掉 ffmpeg，这里必须把已写帧数带出去。
+                        return (done, Some(message));
+                    }
+                    done += 1;
+                    if let Some(callback) = progress.as_mut() {
+                        callback(done, total);
+                    }
+                    next += 1;
+                }
+            }
+            (done, None)
+        });
+
+        for _ in 0..workers {
+            let receiver = raw_rx.clone();
+            let sender = out_tx.clone();
+            let error = Arc::clone(&worker_error);
+            scope.spawn(move || {
+                while let Ok((sequence, mut frame)) = receiver.recv() {
+                    let meta = FrameMeta {
+                        index: sequence,
+                        timestamp: sequence as f64 / fps,
+                        width: out_w,
+                        height: out_h,
+                        fps,
+                    };
+                    match filter.apply(&mut frame, meta) {
+                        Ok(()) => {
+                            if sender.send((sequence, frame)).is_err() {
+                                return;
+                            }
+                        }
+                        Err(message) => {
+                            let mut slot = error
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            if slot.is_none() {
+                                *slot = Some(message);
+                            }
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+        // 主线程不发帧，只保留 worker 的发送端。
+        drop(out_tx);
+
+        let mut state = initial_state;
+        let mut frame = Some(initial_frame);
+        let mut sequence = 0u64;
+        let mut read_error = None;
+        let mut cancelled = false;
+        loop {
+            if cancel.is_cancelled() {
+                cancelled = true;
+                break;
+            }
+            match &state {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(message) => {
+                    read_error = Some(message.clone());
+                    break;
+                }
+            }
+            let buffer = frame.take().unwrap_or_else(|| vec![0u8; frame_len]);
+            if raw_tx.send((sequence, buffer)).is_err() {
+                // worker / 写线程已退出（过滤器或写盘出错），停止读帧。
+                break;
+            }
+            sequence += 1;
+            let mut next = vec![0u8; frame_len];
+            state = reader.read_frame(&mut next);
+            frame = Some(next);
+        }
+        drop(raw_tx);
+        (read_error, cancelled, writer_handle.join())
+    });
+
+    let (done, writer_error) = match writer_result {
+        Ok(result) => result,
+        Err(_) => (0, Some("写线程异常退出".to_string())),
+    };
+
+    // 取消优先级最高：取消会终止子进程，随后的读写错误只是副作用。
+    if cancelled || cancel.is_cancelled() {
+        return Err(EncodeError::Cancelled { done, total });
+    }
+    if let Some(message) = read_error {
+        return Err(EncodeError::Read(message));
+    }
+    let worker_message = worker_error
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some(message) = worker_message {
+        return Err(EncodeError::Filter(message));
+    }
+    if let Some(message) = writer_error {
+        return Err(EncodeError::Write(message));
     }
     Ok(done)
 }
@@ -913,6 +1147,17 @@ fn format_fps(fps: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_size_scales_and_aligns_even() {
+        assert_eq!(output_size(640, 360, 1.0), (640, 360));
+        assert_eq!(output_size(641, 361, 1.0), (642, 362));
+        assert_eq!(output_size(640, 360, 0.5), (320, 180));
+        // Python round 为银行家舍入：320.5 -> 320、180.5 -> 180。
+        assert_eq!(output_size(641, 361, 0.5), (320, 180));
+        // scale=0 与旧版一样表示不缩放。
+        assert_eq!(output_size(640, 360, 0.0), (640, 360));
+    }
 
     #[test]
     fn even_up_aligns_only_when_needed() {
