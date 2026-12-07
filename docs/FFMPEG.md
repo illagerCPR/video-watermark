@@ -37,11 +37,13 @@ scripts/fetch-ffmpeg.sh --platform all
 - Windows 版 `ffmpeg.exe` 实测约 **161 MiB**（CI 解包体积），
   sha256 `ffbc63d7221c7965ee88e88107823cec2f52176ae7d3cf152a82bcd9b18a5276`；
   压缩嵌入后体积以 CI 构建产物为准。
-- `crates/vw-core/build.rs` 先以 DEFLATE（level 6）压缩目标平台的二进制，
-  再用 `include_bytes!` 把**压缩数据**嵌入 `vw-core`：
-  - Linux 版 168MB 压缩后约 **69MB**（69,294,926 字节），release 单文件约 67MB；
-  - 这样可以避免 rustc 在 opt-level=3 下为上百 MB 未压缩常量分配过多内存
-    （本机 9.5GB WSL 曾因此 OOM），同时缩小发行体积；
+- `crates/vw-ffmpeg-data/build.rs` 先以 DEFLATE（level 6）压缩目标平台的
+  二进制，再由独立 crate `vw-ffmpeg-data` 用 `include_bytes!` 承载压缩数据：
+  - Linux 版 168MB 压缩后约 **69MB**（69,294,926 字节），release 单文件约 71MB；
+  - **必须独立成 crate 并设置 `[profile.release.package.vw-ffmpeg-data]
+    opt-level = 0`**：69MB 常量若和引擎代码一起参与 release codegen，
+    rustc 峰值内存超过 8GB（本机 9.5GB WSL 实测 OOM）；拆分后实测峰值约
+    **0.42GB**，release 构建约 30 秒；
   - 运行时解包时流式解压并同步计算 sha256，不会一次性占用上百 MB 内存。
 - 因此：
   - **debug 构建**允许缺失（便于纯代码检查），此时 `ffbin` 退化为系统

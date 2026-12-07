@@ -89,9 +89,10 @@ docs/            # 架构、发布等开发者文档
 ## 6.1 M1 落地要点
 
 - `vw-core::ffbin`：显式/`IMAGEIO_FFMPEG_EXE`/自动三级解析；内置二进制经
-  DEFLATE 压缩后 `include_bytes!` 内嵌（Linux 168MB → 约 69MB，避免 rustc
-  release OOM），首启解包到 `directories` 缓存（流式解压 + 临时文件 + 原子
-  rename + sha256 校验 + 旧缓存清理）。
+  DEFLATE 压缩后放入独立 `vw-ffmpeg-data` crate（Linux 168MB → 约 69MB；
+  release 关闭该 crate 优化后 rustc 峰值约 0.42GB，避免 release OOM），
+  首启解包到 `directories` 缓存（流式解压 + 临时文件 + 原子 rename +
+  sha256 校验 + 旧缓存清理）。
 - `vw-core::subproc`：所有 ffmpeg 调用统一入口，Windows 加
   `CREATE_NO_WINDOW`；`CancelToken` 用 `AtomicBool` 并在取消时直接终止
   子进程。
@@ -168,7 +169,7 @@ docs/            # 架构、发布等开发者文档
 | 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节。M2 实测：同参数下墨迹包围盒一致，IoU 0.6~0.8（hinting/滤波差异） |
 | egui 中文输入法/字体 | M7 开始时做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
 | Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 不依赖真实窗口 |
-| 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩内嵌后约 69MB，release 单文件约 67MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM，故采用压缩嵌入；冷缓存首启约 1.2 秒 |
+| 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩后约 69MB，release 单文件约 71MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM；即使压缩后，常量与引擎同 crate 仍会峰值 8GB+，故放入独立 `vw-ffmpeg-data` crate 并关闭 release 优化（实测峰值 0.42GB）；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |
 | M3 至 M4 之间 CLI 硬件参数不可用 | 显式 `--hw-encoder` 返回明确错误（不静默回退）；`auto/none` 始终可用，M4 接上映射后移除提示 |

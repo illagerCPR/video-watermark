@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! 构建脚本：把 `vendor/ffmpeg/<平台>/ffmpeg[.exe]` 以只读字节数组内嵌进 `vw-core`。
+//! 构建脚本：把 `vendor/ffmpeg/<平台>/ffmpeg[.exe]` 压缩后内嵌进独立数据 crate。
+//!
+//! 数据单独成 crate 且 release 下关闭优化：69MB 常量若与引擎代码一起参与
+//! codegen，rustc 峰值内存会超过 8GB（本机 9.5GB WSL 会 OOM）。
 //!
 //! - 构建期只读取本地已校验的二进制，**不联网**；下载与 sha256 校验由
 //!   `scripts/fetch-ffmpeg.sh` 负责（CI 与本地构建前执行）。
@@ -189,34 +192,22 @@ fn run() -> Result<(), String> {
 
     let mut code = String::new();
     writeln!(code, "// 由 build.rs 生成，请勿手工修改。").unwrap();
-    writeln!(code, "pub(crate) const EMBEDDED_PRESENT: bool = true;").unwrap();
+    writeln!(code, "pub const EMBEDDED_PRESENT: bool = true;").unwrap();
+    writeln!(code, "pub const EMBEDDED_FILE_NAME: &str = {file_name:?};").unwrap();
+    writeln!(code, "pub const EMBEDDED_SHA256: &str = {sha256:?};").unwrap();
+    writeln!(code, "pub const EMBEDDED_SIZE: u64 = {size};").unwrap();
     writeln!(
         code,
-        "pub(crate) const EMBEDDED_FILE_NAME: &str = {file_name:?};"
+        "pub const EMBEDDED_COMPRESSED_SIZE: u64 = {compressed_size};"
     )
     .unwrap();
-    writeln!(code, "pub(crate) const EMBEDDED_SHA256: &str = {sha256:?};").unwrap();
-    writeln!(code, "pub(crate) const EMBEDDED_SIZE: u64 = {size};").unwrap();
-    writeln!(
-        code,
-        "pub(crate) const EMBEDDED_COMPRESSED_SIZE: u64 = {compressed_size};"
-    )
-    .unwrap();
-    writeln!(
-        code,
-        "pub(crate) const EMBEDDED_PLATFORM: &str = {platform:?};"
-    )
-    .unwrap();
-    writeln!(code, "pub(crate) const EMBEDDED_BUILD: &str = {build:?};").unwrap();
-    writeln!(
-        code,
-        "pub(crate) const EMBEDDED_ARCHIVE: &str = {archive:?};"
-    )
-    .unwrap();
+    writeln!(code, "pub const EMBEDDED_PLATFORM: &str = {platform:?};").unwrap();
+    writeln!(code, "pub const EMBEDDED_BUILD: &str = {build:?};").unwrap();
+    writeln!(code, "pub const EMBEDDED_ARCHIVE: &str = {archive:?};").unwrap();
     let path_literal = format!("{:?}", compressed_path.to_string_lossy());
     writeln!(
         code,
-        "pub(crate) static EMBEDDED_BYTES: &[u8] = include_bytes!({path_literal});"
+        "pub static EMBEDDED_BYTES: &[u8] = include_bytes!({path_literal});"
     )
     .unwrap();
     fs::write(out_dir.join("embedded_ffmpeg.rs"), code)
@@ -242,15 +233,15 @@ fn compress_file(source: &Path, dest: &Path) -> io::Result<u64> {
 fn write_stub(out_dir: &Path, reason: &str) -> Result<(), String> {
     let code = format!(
         "// 由 build.rs 生成（没有内嵌 ffmpeg）。\n\
-         pub(crate) const EMBEDDED_PRESENT: bool = false;\n\
-         pub(crate) const EMBEDDED_FILE_NAME: &str = \"ffmpeg\";\n\
-         pub(crate) const EMBEDDED_SHA256: &str = \"\";\n\
-         pub(crate) const EMBEDDED_SIZE: u64 = 0;\n\
-         pub(crate) const EMBEDDED_COMPRESSED_SIZE: u64 = 0;\n\
-         pub(crate) const EMBEDDED_PLATFORM: &str = \"\";\n\
-         pub(crate) const EMBEDDED_BUILD: &str = {reason:?};\n\
-         pub(crate) const EMBEDDED_ARCHIVE: &str = \"\";\n\
-         pub(crate) static EMBEDDED_BYTES: &[u8] = &[];\n"
+         pub const EMBEDDED_PRESENT: bool = false;\n\
+         pub const EMBEDDED_FILE_NAME: &str = \"ffmpeg\";\n\
+         pub const EMBEDDED_SHA256: &str = \"\";\n\
+         pub const EMBEDDED_SIZE: u64 = 0;\n\
+         pub const EMBEDDED_COMPRESSED_SIZE: u64 = 0;\n\
+         pub const EMBEDDED_PLATFORM: &str = \"\";\n\
+         pub const EMBEDDED_BUILD: &str = {reason:?};\n\
+         pub const EMBEDDED_ARCHIVE: &str = \"\";\n\
+         pub static EMBEDDED_BYTES: &[u8] = &[];\n"
     );
     fs::write(out_dir.join("embedded_ffmpeg.rs"), code)
         .map_err(|e| format!("写入 embedded_ffmpeg.rs 失败：{e}"))

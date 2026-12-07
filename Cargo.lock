@@ -785,7 +785,16 @@ dependencies = [
  "sha2",
  "thiserror",
  "tiny-skia",
+ "vw-ffmpeg-data",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "vw-ffmpeg-data"
+version = "1.0.0"
+dependencies = [
+ "flate2",
+ "sha2",
 ]
 
 [[package]]

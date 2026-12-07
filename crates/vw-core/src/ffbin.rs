@@ -27,7 +27,10 @@ use sha2::{Digest, Sha256};
 use crate::subproc;
 
 mod embedded {
-    include!(concat!(env!("OUT_DIR"), "/embedded_ffmpeg.rs"));
+    pub(crate) use vw_ffmpeg_data::{
+        EMBEDDED_ARCHIVE, EMBEDDED_BUILD, EMBEDDED_BYTES, EMBEDDED_COMPRESSED_SIZE,
+        EMBEDDED_FILE_NAME, EMBEDDED_PLATFORM, EMBEDDED_PRESENT, EMBEDDED_SHA256, EMBEDDED_SIZE,
+    };
 }
 
 /// 本模块的显式覆写环境变量（CLI `--ffmpeg` 也写这里）。

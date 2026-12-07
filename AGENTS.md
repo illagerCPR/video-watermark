@@ -11,7 +11,8 @@
 ## 当前状态（随里程碑更新）
 
 - M0 ✅ 工程骨架、GPL-3.0-or-later、规范与 CI。
-- M1 ✅ 内置 ffmpeg（BtbN GPL 静态 8.1.4，DEFLATE 压缩内嵌）、ffbin 解析、
+- M1 ✅ 内置 ffmpeg（BtbN GPL 静态 8.1.4，DEFLATE 压缩后由独立
+  `vw-ffmpeg-data` crate 承载）、ffbin 解析、
   probe、rawvideo 帧管道、音频合并、取消、Windows 控制台附加、真实
   `--selftest`；详见 `docs/FFMPEG.md`。
 - M2 ✅ 配置兼容（旧 JSON 直接加载）、字体解析、文字/图片单元格、平铺、
@@ -49,6 +50,7 @@ cargo build --release
 ```
 crates/
 ├─ vw-core/      # 引擎：config/trajectory/render/compositor/ffbin/encoder/hwaccel/batch/preview
+├─ vw-ffmpeg-data/ # 内嵌 ffmpeg 的压缩字节（构建期生成，release 不优化）
 ├─ vw/           # 主程序：GUI/TUI/CLI/selftest/Windows 控制台附加（bin: video-watermark）
 └─ vw-tui-shim/  # Windows 控制台垫片（bin: video-watermark-tui）
 assets/          # 图标、GUI 中文字体子集

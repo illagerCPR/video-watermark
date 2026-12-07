@@ -5,6 +5,7 @@
 resolver = "3"
 members = [
     "crates/vw-core",
+    "crates/vw-ffmpeg-data",
     "crates/vw",
     "crates/vw-tui-shim",
 ]
@@ -18,6 +19,11 @@ authors = ["illagerCPR"]
 repository = "https://github.com/illagerCPR/video-watermark"
 homepage = "https://github.com/illagerCPR/video-watermark"
 description = "跨平台视频水印工具（GUI / TUI / CLI）"
+
+# 内嵌 ffmpeg 的 69MB 压缩常量独立成 crate，release 下不做优化，
+# 避免与引擎代码一起 codegen 时 rustc 峰值内存超过 8GB。
+[profile.release.package.vw-ffmpeg-data]
+opt-level = 0
 
 [workspace.dependencies]
 # 库层错误类型
