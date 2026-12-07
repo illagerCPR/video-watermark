@@ -83,6 +83,9 @@ impl ExportGui {
 
 /// 批量状态。
 pub struct BatchGui {
+    /// 当前文件的帧进度速率起点（切换文件时重置）。
+    frame_started: Instant,
+    frame_index: Option<usize>,
     pub inputs: Vec<PathBuf>,
     pub selected: usize,
     pub out_dir: String,
@@ -130,6 +133,7 @@ pub enum Msg {
     ExportDone(Result<ProcessStats, String>),
     HardwareReady(String),
     BatchFrame {
+        index: usize,
         done: u64,
         total: u64,
     },
@@ -284,8 +288,12 @@ impl GuiApp {
                     Ok(stats) => (
                         true,
                         format!(
-                            "生成完成：{}×{}，共 {} 帧，编码器 {}",
-                            stats.width, stats.height, stats.frames, stats.codec
+                            "生成完成：{}×{}，共 {} 帧，{:.1} 帧/秒，编码器 {}",
+                            stats.width,
+                            stats.height,
+                            stats.frames,
+                            stats.processing_fps(),
+                            stats.codec
                         ),
                     ),
                     Err(err) => (false, err),
@@ -302,8 +310,12 @@ impl GuiApp {
                 self.hw_text = Some(text);
                 self.ok_status("硬件检测完成");
             }
-            Msg::BatchFrame { done, total } => {
+            Msg::BatchFrame { index, done, total } => {
                 if let Some(batch) = self.batch.as_mut() {
+                    if batch.frame_index != Some(index) {
+                        batch.frame_index = Some(index);
+                        batch.frame_started = Instant::now();
+                    }
                     batch.frame_done = done;
                     batch.frame_total = total;
                 }
@@ -613,6 +625,8 @@ impl GuiApp {
             file_done: 0,
             frame_done: 0,
             frame_total: 0,
+            frame_started: Instant::now(),
+            frame_index: None,
             log: Vec::new(),
             summary: None,
             cancel: None,
@@ -708,8 +722,8 @@ impl GuiApp {
                 &batch_params,
                 parallel,
                 &token,
-                move |_index, done, total| {
-                    let _ = frame_tx.send(Msg::BatchFrame { done, total });
+                move |index, done, total| {
+                    let _ = frame_tx.send(Msg::BatchFrame { index, done, total });
                 },
                 move |finished| {
                     let _ = file_tx.send(Msg::BatchFile {
@@ -1500,8 +1514,14 @@ impl GuiApp {
                     batch.file_done,
                     batch.inputs.len()
                 )));
+                let seconds = batch.frame_started.elapsed().as_secs_f64();
+                let rate_hint = if batch.running && batch.frame_done > 0 && seconds > 0.0 {
+                    format!("  ≈{:.1} 帧/秒", batch.frame_done as f64 / seconds)
+                } else {
+                    String::new()
+                };
                 ui.add(egui::ProgressBar::new(frame_ratio).text(format!(
-                    "当前文件帧进度 {}/{}",
+                    "当前文件帧进度 {}/{}{rate_hint}",
                     batch.frame_done, batch.frame_total
                 )));
                 egui::ScrollArea::vertical()

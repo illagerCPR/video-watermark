@@ -22,6 +22,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::bounded;
 
@@ -90,7 +91,12 @@ impl FileFinished {
     /// 旧版 `file_cb` 的日志文案（GUI/TUI 直接展示）。
     pub fn message(&self) -> String {
         match &self.result {
-            Ok(stats) => format!("完成：{}（{}）", file_name(&self.output), stats.codec),
+            Ok(stats) => format!(
+                "完成：{}（{}，{:.1} 帧/秒）",
+                file_name(&self.output),
+                stats.codec,
+                stats.processing_fps()
+            ),
             Err(err) => format!("失败：{} —— {err}", file_name(&self.input)),
         }
     }
@@ -105,6 +111,22 @@ pub struct BatchSummary {
     pub fail: u64,
     /// 是否发生过取消（取消后完成/失败的仍计入 ok/fail）。
     pub cancelled: bool,
+    /// 已完成文件的帧数合计。
+    pub frames: u64,
+    /// 整批耗时（含失败与取消等待）。
+    pub elapsed: Duration,
+}
+
+impl BatchSummary {
+    /// 整批平均处理速率（帧/秒）。
+    pub fn processing_fps(&self) -> f64 {
+        let seconds = self.elapsed.as_secs_f64();
+        if seconds > 0.0 {
+            self.frames as f64 / seconds
+        } else {
+            0.0
+        }
+    }
 }
 
 /// 把输入路径展开成视频文件列表：文件直接用；目录递归扫描（排序、仅扩展名匹配）。
@@ -207,18 +229,22 @@ where
 {
     let total = jobs.len();
     let workers = effective_parallel(parallel).min(total.max(1));
-    if workers <= 1 {
-        return run_serial(jobs, cfg, params, cancel, &mut frame_cb, &mut file_cb);
-    }
-    run_parallel(
-        jobs,
-        cfg,
-        params,
-        workers,
-        cancel,
-        &mut frame_cb,
-        &mut file_cb,
-    )
+    let started = Instant::now();
+    let mut summary = if workers <= 1 {
+        run_serial(jobs, cfg, params, cancel, &mut frame_cb, &mut file_cb)
+    } else {
+        run_parallel(
+            jobs,
+            cfg,
+            params,
+            workers,
+            cancel,
+            &mut frame_cb,
+            &mut file_cb,
+        )
+    };
+    summary.elapsed = started.elapsed();
+    summary
 }
 
 /// 单任务失败原因：取消与普通失败要区分（取消不计 fail、不回调文件）。
@@ -242,6 +268,7 @@ where
 {
     let mut ok = 0u64;
     let mut fail = 0u64;
+    let mut frames = 0u64;
     let mut cancelled = false;
     for (index, job) in jobs.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -253,6 +280,7 @@ where
         match run_one(job, cfg, params, cancel, progress) {
             Ok(stats) => {
                 ok += 1;
+                frames += stats.frames;
                 file_cb(&FileFinished {
                     index,
                     input: job.input.clone(),
@@ -280,6 +308,8 @@ where
         ok,
         fail,
         cancelled,
+        frames,
+        elapsed: Duration::ZERO,
     }
 }
 
@@ -312,9 +342,10 @@ where
 {
     let total = jobs.len();
     let (tx, rx) = bounded::<Event>(workers * 16 + 16);
-    let (ok, fail, cancelled) = std::thread::scope(|scope| {
+    let (ok, fail, cancelled, frames) = std::thread::scope(|scope| {
         let mut ok = 0u64;
         let mut fail = 0u64;
+        let mut frames = 0u64;
         let mut cancelled = false;
         let mut next = 0usize;
         let mut in_flight = 0usize;
@@ -355,6 +386,7 @@ where
                     match result {
                         Ok(stats) => {
                             ok += 1;
+                            frames += stats.frames;
                             file_cb(&FileFinished {
                                 index,
                                 input: jobs[index].input.clone(),
@@ -377,7 +409,7 @@ where
                 Err(_) => break,
             }
         }
-        (ok, fail, cancelled)
+        (ok, fail, cancelled, frames)
     });
 
     // 收尾：把仍在队列里的帧进度事件分发掉（worker 先发进度、最后发完成事件，
@@ -394,6 +426,8 @@ where
         ok,
         fail,
         cancelled,
+        frames,
+        elapsed: Duration::ZERO,
     }
 }
 
@@ -501,9 +535,10 @@ mod tests {
                 height: 180,
                 fps: 15.0,
                 codec: "libx264".to_string(),
+                elapsed: Duration::from_millis(500),
             }),
         };
-        assert_eq!(done.message(), "完成：a_水印.mp4（libx264）");
+        assert_eq!(done.message(), "完成：a_水印.mp4（libx264，20.0 帧/秒）");
         assert!(done.ok());
 
         let failed = FileFinished {
