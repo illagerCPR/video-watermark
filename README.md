@@ -36,3 +36,19 @@ libx264；显式指定的编码器不可用会直接报错（附当前可用列�
 开启（`-hwaccel auto`，失败自动回退软件解码），可用 `--no-hw-decode` 关闭。
 
 全部参数见 `video-watermark --help`。
+
+## 终端界面（TUI）
+
+在**交互式终端**里启动（重定向 / 管道下会明确报错退出）：
+
+```bash
+video-watermark --tui
+# 也可以用 JSON 配置预载表单
+video-watermark --tui --config cfg.json
+```
+
+- `Tab` / `↑↓` 切换字段；文本字段直接输入（`←→` 移动光标，`Home`/`End` 跳转），
+  下拉框用 `←→` 切换，复选框用空格切换。
+- `F4` 预览配置 JSON、`F5` 预览帧 + 轨迹、`F6` 轨迹示意、`F7` 导出、
+  `F8` 批量处理、`F9` 检测硬件。
+- `Ctrl+S` 保存配置、`Ctrl+L` 加载配置、`Ctrl+Q` 退出。

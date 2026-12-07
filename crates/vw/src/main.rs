@@ -4,7 +4,7 @@
 //! 单个可执行文件承载三种模式（与 0.x 的 exe 行为一致）：
 //!
 //! - 无参数 / `--gui`：图形界面（M7）
-//! - `--tui`：终端界面（M6）
+//! - `--tui`：终端界面（TUI）
 //! - `--input` / `--output` 等：命令行（M3）
 //! - `--selftest`：打包自检（M1 起）
 //!
@@ -18,6 +18,7 @@ mod app;
 mod cli;
 #[cfg(windows)]
 mod console;
+mod tui;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

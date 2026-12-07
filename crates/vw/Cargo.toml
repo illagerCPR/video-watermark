@@ -13,6 +13,11 @@ path = "src/main.rs"
 [dependencies]
 vw-core = { path = "../vw-core" }
 clap.workspace = true
+# TUI（M6）：终端界面与无终端测试后端
+ratatui.workspace = true
+crossbeam-channel.workspace = true
+# TUI 预览把帧缩放成终端半块像素
+image.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

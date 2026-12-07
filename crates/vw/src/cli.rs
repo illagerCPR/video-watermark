@@ -130,10 +130,6 @@ pub fn run(args: &[String]) -> i32 {
     if cli.selftest {
         return crate::app::selftest();
     }
-    if cli.tui {
-        eprintln!("TUI 交互模式尚未实现（M6）；当前可用命令行处理或 --selftest。");
-        return 2;
-    }
 
     // --ffmpeg 写入环境变量，由 ffbin 解析层统一生效（须在任何 ffmpeg 调用前）。
     // SAFETY: 程序刚启动、尚未创建任何线程，写环境变量不会与并发读取竞争。
@@ -141,6 +137,11 @@ pub fn run(args: &[String]) -> i32 {
         unsafe {
             std::env::set_var("VIDEO_WATERMARK_FFMPEG", ffmpeg);
         }
+    }
+
+    // TUI 交互模式：进入终端全屏界面，忽略 input/output/print-config（同 0.x）。
+    if cli.tui {
+        return crate::tui::run(cli.config.clone());
     }
 
     let ffbin_info = match ffbin::resolve(None) {

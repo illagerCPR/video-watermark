@@ -29,7 +29,7 @@ fn print_help() {
     println!();
     println!("用法：");
     println!("  video-watermark                 启动图形界面（M7）");
-    println!("  video-watermark --tui           启动终端界面（M6）");
+    println!("  video-watermark --tui           启动终端界面");
     println!("  video-watermark --input <in> --output <out> [选项]   命令行处理");
     println!("  video-watermark --selftest      打包自检（内置 ffmpeg + 编码链路）");
     println!("  video-watermark --help          查看全部命令行参数");

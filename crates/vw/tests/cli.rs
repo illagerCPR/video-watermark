@@ -335,8 +335,14 @@ fn scale_option_resizes_output() {
 }
 
 #[test]
-fn tui_is_reported_as_not_implemented() {
+fn tui_without_terminal_fails_cleanly() {
+    // 测试进程的 stdin/stdout 是管道而不是终端：TUI 应给出明确提示并退出 1，
+    // 而不是进入原始模式或 panic。真实终端交互由 src/tui 的 TestBackend 用例覆盖。
     let output = run(&["--tui"]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("M6"));
+    assert_eq!(output.status.code(), Some(1), "stderr={}", stderr(&output));
+    assert!(
+        stderr(&output).contains("交互式终端"),
+        "stderr={}",
+        stderr(&output)
+    );
 }
