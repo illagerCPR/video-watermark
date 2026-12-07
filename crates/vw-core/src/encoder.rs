@@ -481,8 +481,12 @@ fn run_pipelined(
             while let Ok((sequence, bytes)) = out_rx.recv() {
                 pending.insert(sequence, bytes);
                 while let Some(bytes) = pending.remove(&next) {
+                    // 取消会立刻杀掉 ffmpeg；Windows 上向已死进程的同步管道写
+                    // 可能永久阻塞，因此写入前必须检查取消标志。
+                    if cancel.is_cancelled() {
+                        return (done, None);
+                    }
                     if let Err(message) = writer.write_frame(&bytes) {
-                        // 取消时会先杀掉 ffmpeg，这里必须把已写帧数带出去。
                         return (done, Some(message));
                     }
                     done += 1;
