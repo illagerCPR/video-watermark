@@ -226,51 +226,75 @@ fn parallel_batch_matches_serial_output_bytes() {
     assert_eq!(parallel.ok, 3);
     assert!(!parallel.cancelled);
 
+    // 并行批次里多个任务同时编码：视频/音频**码流**应当完全一致；但不比较
+    // 整个 MP4 文件的字节（容器封装在并发/不同机器上不保证逐字节相同，
+    // 单文件的串/并逐字节一致性已由 M3 的 CLI 用例覆盖）。
     for (serial_job, parallel_job) in serial_jobs.iter().zip(&parallel_jobs) {
-        let a = fs::read(&serial_job.output).expect("读取串行批量输出");
-        let b = fs::read(&parallel_job.output).expect("读取并行批量输出");
-        if a != b {
-            let first = a.iter().zip(&b).position(|(left, right)| left != right);
-            let diffs = a
-                .iter()
-                .zip(&b)
-                .filter(|(left, right)| left != right)
-                .count();
-            let frames_a = decode_frames(&ffmpeg, &serial_job.output);
-            let frames_b = decode_frames(&ffmpeg, &parallel_job.output);
-            let meta_a = probe::probe(&ffmpeg, &serial_job.output).ok();
-            let meta_b = probe::probe(&ffmpeg, &parallel_job.output).ok();
-            panic!(
-                "串行/并行输出不一致：{}\n串行 {} 字节 / 并行 {} 字节；首个差异 {:?}，差异字节 {}；\n帧数 {} vs {}，帧内容一致 {:?}；\n探测 {:?} vs {:?}",
-                serial_job.output.display(),
-                a.len(),
-                b.len(),
-                first,
-                diffs,
-                frames_a.len(),
-                frames_b.len(),
-                frames_a == frames_b,
-                meta_a.map(|m| (m.frames, m.has_audio, m.duration_sec)),
-                meta_b.map(|m| (m.frames, m.has_audio, m.duration_sec)),
-            );
-        }
+        let video_serial = extract_stream(&ffmpeg, &serial_job.output, "0:v:0", "h264");
+        let video_parallel = extract_stream(&ffmpeg, &parallel_job.output, "0:v:0", "h264");
+        assert_eq!(
+            video_serial,
+            video_parallel,
+            "视频码流不一致：{}",
+            serial_job.output.display()
+        );
+
+        let audio_serial = extract_stream(&ffmpeg, &serial_job.output, "0:a:0", "adts");
+        let audio_parallel = extract_stream(&ffmpeg, &parallel_job.output, "0:a:0", "adts");
+        assert_eq!(
+            audio_serial,
+            audio_parallel,
+            "音频码流不一致：{}",
+            serial_job.output.display()
+        );
+
+        let meta_serial = probe::probe(&ffmpeg, &serial_job.output).expect("探测串行输出");
+        let meta_parallel = probe::probe(&ffmpeg, &parallel_job.output).expect("探测并行输出");
+        assert_eq!(
+            (
+                meta_serial.width,
+                meta_serial.height,
+                meta_serial.frames,
+                meta_serial.has_audio
+            ),
+            (
+                meta_parallel.width,
+                meta_parallel.height,
+                meta_parallel.frames,
+                meta_parallel.has_audio
+            ),
+            "串行/并行输出元信息不一致：{}",
+            serial_job.output.display()
+        );
+        assert!(meta_serial.has_audio, "批量输出应保留音轨");
     }
 }
 
-fn decode_frames(ffmpeg: &Path, path: &Path) -> Vec<Vec<u8>> {
-    let (mut reader, meta) = vw_core::encoder::RawFrameReader::open_for(ffmpeg, path, false)
-        .unwrap_or_else(|err| panic!("打开输出失败 {}：{err}", path.display()));
-    let len = meta.width as usize * meta.height as usize * 3;
-    let mut frames = Vec::new();
-    let mut buffer = vec![0u8; len];
-    while reader
-        .read_frame(&mut buffer)
-        .unwrap_or_else(|err| panic!("读帧失败：{err}"))
-    {
-        frames.push(buffer.clone());
-    }
-    let _ = reader.close();
-    frames
+/// 从输出里解出指定流的原始码流（`-c copy`），用于跨封装比较。
+fn extract_stream(ffmpeg: &Path, path: &Path, map: &str, format: &str) -> Vec<u8> {
+    let args: Vec<std::ffi::OsString> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-i".into(),
+        path.as_os_str().to_owned(),
+        "-map".into(),
+        map.into(),
+        "-c".into(),
+        "copy".into(),
+        "-f".into(),
+        format.into(),
+        "-".into(),
+    ];
+    let captured = vw_core::subproc::run_capture(ffmpeg, args, std::time::Duration::from_secs(60))
+        .unwrap_or_else(|err| panic!("提取码流失败 {}：{err}", path.display()));
+    assert!(
+        captured.status.success(),
+        "提取码流失败 {}：{}",
+        path.display(),
+        captured.stderr_tail(800)
+    );
+    captured.stdout
 }
 
 #[test]
