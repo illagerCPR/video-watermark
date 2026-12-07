@@ -34,7 +34,9 @@ scripts/fetch-ffmpeg.sh --platform all
 - Linux 版 `ffmpeg` 实测 **175,572,496 字节（约 168 MiB）**，
   sha256 `783511ae71511d5559dafcd6f14ae1b7153372afe4f56d2643948c5c2bf4c0bc`；
   压缩嵌入后 release 主程序约 67MB。
-- Windows 版体积与压缩后大小以 CI 实测为准；BtbN GPL 静态构建同样较大。
+- Windows 版 `ffmpeg.exe` 实测约 **161 MiB**（CI 解包体积），
+  sha256 `ffbc63d7221c7965ee88e88107823cec2f52176ae7d3cf152a82bcd9b18a5276`；
+  压缩嵌入后体积以 CI 构建产物为准。
 - `crates/vw-core/build.rs` 先以 DEFLATE（level 6）压缩目标平台的二进制，
   再用 `include_bytes!` 把**压缩数据**嵌入 `vw-core`：
   - Linux 版 168MB 压缩后约 **69MB**（69,294,926 字节），release 单文件约 67MB；

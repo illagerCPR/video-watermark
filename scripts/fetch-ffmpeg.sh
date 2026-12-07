@@ -30,7 +30,7 @@ WIN_ASSET="ffmpeg-n8.1.4-4-g49be4137df-win64-gpl-8.1.zip"
 WIN_ARCHIVE_SHA256="8e01578448bbc41105c7d5f1d7310c1c20675cf44f84fee56522b56c8c76d34e"
 # 归档 sha256 已锁定（上游不可变 release）；二进制 sha256 在首次解包时记录到
 # manifest.txt，之后每次复用都会校验，build.rs 也会再校验一次。
-WIN_BIN_SHA256=""
+WIN_BIN_SHA256="ffbc63d7221c7965ee88e88107823cec2f52176ae7d3cf152a82bcd9b18a5276"
 
 BUILD_LABEL="BtbN FFmpeg-Builds ${RELEASE} / ffmpeg-n8.1.4-4-g49be4137df"
 
@@ -134,7 +134,6 @@ extract_zip_member() {
   local output="$3"
   local tmpdir
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
   if command -v unzip >/dev/null 2>&1; then
     unzip -o -q "$archive" "$member" -d "$tmpdir"
   elif command -v 7z >/dev/null 2>&1; then
@@ -151,8 +150,12 @@ extract_zip_member() {
   fi
   local extracted
   extracted="$(find "$tmpdir" -type f -name "$(basename "$member")" | head -n1)"
-  [[ -n "$extracted" ]] || die "压缩包中未找到 $member"
+  if [[ -z "$extracted" ]]; then
+    rm -rf "$tmpdir"
+    die "压缩包中未找到 $member"
+  fi
   cp "$extracted" "$output"
+  rm -rf "$tmpdir"
 }
 
 write_manifest() {
