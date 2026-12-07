@@ -17,10 +17,16 @@
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod compositor;
+pub mod config;
 pub mod encoder;
 pub mod ffbin;
+pub mod font;
+pub mod preview;
 pub mod probe;
+pub mod render;
 pub mod subproc;
+pub mod trajectory;
 
 #[cfg(test)]
 mod tests {

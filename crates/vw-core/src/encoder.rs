@@ -401,7 +401,8 @@ fn create_temp_path(output: &Path) -> Result<PathBuf, EncodeError> {
 // 原始帧读取
 // ---------------------------------------------------------------------------
 
-struct RawFrameReader {
+/// 原始帧读取器（供预览等需要逐帧访问的场景使用）。
+pub struct RawFrameReader {
     child: Child,
     stdout: Option<ChildStdout>,
     stderr: Option<JoinHandle<Vec<u8>>>,
@@ -412,6 +413,39 @@ struct RawFrameReader {
 }
 
 impl RawFrameReader {
+    /// 探测媒体信息并打开读取器；返回 `(读取器, 媒体信息)`。
+    ///
+    /// 帧尺寸与探测结果一致（不缩放），像素格式固定 rgb24。
+    pub fn open_for(
+        ffmpeg: &Path,
+        input: &Path,
+        hw_decode: bool,
+    ) -> Result<(Self, probe::MediaInfo), EncodeError> {
+        let meta = probe::probe(ffmpeg, input)?;
+        let cancel = CancelToken::new();
+        let reader = Self::open(
+            ffmpeg,
+            input,
+            meta.width,
+            meta.height,
+            meta.width,
+            meta.height,
+            hw_decode,
+            &cancel,
+        )?;
+        Ok((reader, meta))
+    }
+
+    /// 读取下一帧；正常结束返回 `Ok(false)`。
+    pub fn read_frame(&mut self, frame: &mut [u8]) -> Result<bool, String> {
+        self.read_frame_impl(frame)
+    }
+
+    /// 等待解码进程结束并回收 stderr。
+    pub fn close(&mut self) -> Result<(), String> {
+        self.finish()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn open(
         ffmpeg: &Path,
@@ -467,8 +501,7 @@ impl RawFrameReader {
         })
     }
 
-    /// 读取下一帧；正常结束返回 `Ok(false)`。
-    fn read_frame(&mut self, frame: &mut [u8]) -> Result<bool, String> {
+    fn read_frame_impl(&mut self, frame: &mut [u8]) -> Result<bool, String> {
         let Some(stdout) = self.stdout.as_mut() else {
             return Ok(false);
         };

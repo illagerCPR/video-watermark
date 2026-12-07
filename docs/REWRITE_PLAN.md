@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M1 已完成（内置 ffmpeg + 帧管道 + 自检），M2 待开始
+> 状态：M1、M2 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览），M3 待开始
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -78,7 +78,7 @@ docs/            # 架构、发布等开发者文档
 |---|---|---|---|
 | M0 | 分支归档、GPL LICENSE、Cargo 工作区、规范与 CI 骨架 | `cargo build` 通过；`old` 分支可检出旧版 | ✅ |
 | M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ✅ |
-| M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ⬜ |
+| M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ✅ |
 | M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ⬜ |
 | M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ⬜ |
 | M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ⬜ |
@@ -101,6 +101,31 @@ docs/            # 架构、发布等开发者文档
 - `vw`：Windows 祖先链 `AttachConsole` + `SetStdHandle`；真实 `--selftest`
   （内置 ffmpeg 可运行 → lavfi 0.5s 样片 → 编码 → 输出 >1000 字节且保留音轨）。
 
+## 6.2 M2 落地要点
+
+- `vw-core::config`：`WatermarkConfig` 字段名/默认值/语义与 0.x `models.py` 一致；
+  手写宽松解析（未知字段忽略、缺失取默认、字符串布尔/数字、颜色 list→array、
+  字号/间距至少 1、透明度夹到 0~255）。`motion_opacity` 与旧版一样**不参与渲染**
+  （旧版移动单元格实际用 `text_opacity` / `img_opacity`），保留字段仅为配置兼容。
+- `vw-core::trajectory`：7 种轨迹公式逐行移植（三角波、李萨如 8 字/∞、正弦），
+  8 秒基础周期、`speed` 倍率、8px 边界留白、未知轨迹回退水平往返。
+- `vw-core::font`：`fontdb` 递归扫描系统字体 + 文件名索引 + 家族名查询；保留
+  旧版中文显示名别名表；默认字体优先中文字体，其次通用无衬线，仍无则报错
+  （不再有 Pillow 内置位图字体兜底）。`ab_glyph` 读轮廓，按 `units_per_em`
+  换算像素，等价 Pillow 的 em 字号。
+- `vw-core::render`：`tiny-skia` 栅格化。文字按字形轮廓填充 + 居中描边（宽度
+  取两倍以匹配 Pillow 的向外扩张）；图片 Lanczos3 缩放 + 解析式圆角 + 预乘
+  alpha；旋转采用双三次重采样，正角逆时针（同 Pillow）。输出预乘 RGBA。
+- `vw-core::compositor`：平铺瓦片一次合成 / 移动单元格按轨迹定位（`motion_rotate`
+  逐帧旋转），`start_sec`/`end_sec` 门控；`blend_pixmap` 用预乘 alpha 直接叠加到
+  rgb24；`WatermarkFilter` 实现 `FrameFilter`，可直接接入 `encoder::process`。
+- `vw-core::preview`：`RawFrameReader::open_for` 解码指定时刻帧，叠加后 Lanczos
+  缩放；`sketch_trajectory` 画轨迹线/起终点/起始框/图例，输出非预乘 RGBA。
+- 验证：71 个库单测（配置兼容、轨迹边界与端点、渲染像素、合成质心/时间范围、
+  轨迹图）+ 3 个端到端测试（水印经完整编码后仍可见且保留音轨、预览缩放、越界帧）。
+  同参数与旧 Pillow 实现对照：墨迹包围盒一致，像素级 IoU 0.6~0.8（字体 hinting、
+  缩放滤波差异，符合第 5 节"允许差异"）。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
@@ -114,7 +139,7 @@ docs/            # 架构、发布等开发者文档
 
 | 风险 | 对策 |
 |---|---|
-| 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节 |
+| 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节。M2 实测：同参数下墨迹包围盒一致，IoU 0.6~0.8（hinting/滤波差异） |
 | egui 中文输入法/字体 | M7 开始时做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
 | Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 不依赖真实窗口 |
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩内嵌后约 69MB，release 单文件约 67MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM，故采用压缩嵌入；冷缓存首启约 1.2 秒 |

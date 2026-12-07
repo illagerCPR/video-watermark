@@ -11,6 +11,12 @@ thiserror.workspace = true
 sha2.workspace = true
 directories.workspace = true
 flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+tiny-skia.workspace = true
+ab_glyph.workspace = true
+fontdb.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
