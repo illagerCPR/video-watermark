@@ -286,6 +286,34 @@ docs/            # 架构、发布等开发者文档
   `workflow_dispatch` 双平台构建绿；`v1.0.0` 发布后 `HEAD == v1.0.0` 且
   `origin/main` 指向同一提交，Release 含四类产物与 `SHA256SUMS.txt`。
 
+## 6.9 v1.0.0 Windows 验收修复
+
+Windows 实机验收（M8 打包产物）发现的问题与处理：
+
+- **TUI 长路径输入丢字（oh-my-posh 环境更明显）**：原事件循环每 120ms 只读一个
+  事件，粘贴时输入队列堆积被终端丢弃。改为"先 drain 已到达事件再绘制"、绘制
+  20fps 节流，并开启 bracketed paste（整段路径由终端一次性送达）与鼠标捕获；
+  失焦/退出时成对关闭。
+- **TUI 文字水印不支持换行**：`Field::Text` 本就是多行输入框，但渲染只显示第一行。
+  现在 `Enter` 换行、`↑↓` 在多行内移动光标（到边界再切换字段）、`Home/End`
+  作用于当前行，表单按最多 4 行展开渲染。
+- **TUI 退出后 shell 输入位置错乱**：退出恢复阶段原来执行 `MoveTo(0, 0)`，
+  把光标挪离 shell 提示符位置；现已移除，并按"关鼠标 → 关括号粘贴 → 离开备用屏
+  → 显示光标 → 重置颜色"的顺序恢复。
+- **TUI 鼠标滚轮**：Windows 实测滚轮无反应。现主界面滚轮移动字段、JSON 屏滚动
+  内容、批量列表移动选中项。
+- **处理帧速率**：`ProcessStats` 增加 `elapsed` 与 `processing_fps()`，批量
+  `BatchSummary` 增加 `frames`/`elapsed` 与整批平均速率；CLI 进度与完成行、
+  TUI 导出/批量、GUI 单文件/批量都显示 x 帧/秒（`ProcessStats.fps` 是视频帧率，
+  两个概念分开）。
+- **GUI 运行时图标**：exe 文件图标正常，但窗口/任务栏是 eframe 默认的 "e"。
+  启动时用 `ViewportBuilder::with_icon` 加载内嵌 `assets/icon.png`。
+- **已知限制（不修）**：Windows 直接运行主程序 `--tui` 仍会因 GUI 子系统导致
+  shell 不等待、键盘被抢，必须使用 `VideoWatermarkTUI` 垫片；README 已写明。
+
+验证：新增 9 个 `vw` 单测（多行渲染/换行/粘贴/滚轮/窗口图标）与导出、批量的
+帧率断言；全量测试、fmt、clippy 通过后重新出双平台产物复测。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
