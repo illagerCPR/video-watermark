@@ -256,17 +256,26 @@ fn parallel_batch_matches_serial_decoded_content() {
                 decode_stream(&ffmpeg, &serial2_jobs[index].output, "0:v:0", "rgb24");
             assert!(
                 video_serial == video_serial2,
-                "同一文件串行两次也不一致：{}（{}）",
+                "同一文件串行两次也不一致：{}（{}；{}）",
                 serial_job.output.display(),
-                diff_summary(&video_serial, &video_serial2)
+                diff_summary(&video_serial, &video_serial2),
+                video_diff_summary(&video_serial, &video_serial2, 320, 180)
             );
         }
         assert!(
             video_serial == video_parallel,
-            "视频解码内容不一致：{}（{}；{}）",
+            "视频解码内容不一致：{}（{}；{}；serial={:x} serial2={:x} parallel={:x}）",
             serial_job.output.display(),
             diff_summary(&video_serial, &video_parallel),
-            video_diff_summary(&video_serial, &video_parallel, 320, 180)
+            video_diff_summary(&video_serial, &video_parallel, 320, 180),
+            hash_bytes(&video_serial),
+            hash_bytes(&decode_stream(
+                &ffmpeg,
+                &serial2_jobs[index].output,
+                "0:v:0",
+                "rgb24"
+            )),
+            hash_bytes(&video_parallel)
         );
 
         let audio_serial = decode_audio(&ffmpeg, &serial_job.output);
@@ -338,6 +347,13 @@ fn decode_audio(ffmpeg: &Path, path: &Path) -> Vec<u8> {
         "-".into(),
     ];
     run_ffmpeg_stdout(ffmpeg, path, args)
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// 诊断用：按帧统计差异数量与差异像素的包围盒（测试样片固定 320x180 rgb24）。
