@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M0 已完成（工程骨架），M1 待开始  
+> 状态：M1 已完成（内置 ffmpeg + 帧管道 + 自检），M2 待开始
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -19,7 +19,7 @@
 | 语言 | **Rust**（2024 edition） |
 | 入口范围 | **GUI + TUI + CLI 全保留** |
 | GUI 框架 | **egui/eframe**（MIT/Apache，与 GPL-3.0-or-later 无摩擦；需 OpenGL） |
-| ffmpeg | **内嵌**固定版本静态构建，单文件发行（首启解包到缓存目录） |
+| ffmpeg | **内嵌** BtbN GPL 静态构建（8.1.4 / `autobuild-2026-12-06-12-40`），详见 `docs/FFMPEG.md` |
 | 分支 | `rewrite` 开发，发布时并入 `main` |
 | Linux 产物 | `tar.gz` + `AppImage` |
 | 预发布 | 不先发 rc；用 `workflow_dispatch` 验证构建 |
@@ -37,6 +37,7 @@
 | 栅格化（描边/旋转/圆角/alpha） | `tiny-skia` | Pillow |
 | 字体 | `fontdb`（递归系统字体）+ `ab_glyph` 轮廓 | PIL ImageFont |
 | 视频 I/O | 子进程 ffmpeg（rawvideo rgb24 stdin/stdout） | imageio-ffmpeg |
+| ffmpeg 二进制 | 构建期下载 + sha256 校验 + `include_bytes!` 内嵌，运行时解包 | imageio-ffmpeg 自带 |
 | 并发 | std threads + crossbeam-channel + rayon | threading/queue/进程池 |
 | 设置/缓存 | `directories` + JSON（原子写） | QSettings / APPDATA |
 | Windows 控制台 | `windows-sys`（AttachConsole 等） | ctypes |
@@ -76,7 +77,7 @@ docs/            # 架构、发布等开发者文档
 | 阶段 | 内容 | 验收 | 状态 |
 |---|---|---|---|
 | M0 | 分支归档、GPL LICENSE、Cargo 工作区、规范与 CI 骨架 | `cargo build` 通过；`old` 分支可检出旧版 | ✅ |
-| M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ⬜ |
+| M1 | 内嵌 ffmpeg、解析层、probe、帧管道、音频合并、取消、自检 | 样片可完整编码且保留音频 | ✅ |
 | M2 | 配置兼容、字体、文字/图片渲染、平铺、7 轨迹、合成、预览 | 像素/质心/轨迹测试通过 | ⬜ |
 | M3 | CLI 全参数、并行流水线 | 旧 CLI 用例通过；串并字节一致 | ⬜ |
 | M4 | 硬件编解码探测与参数映射 | 本机 NVENC 实测；无 GPU 回退 | ⬜ |
@@ -84,6 +85,21 @@ docs/            # 架构、发布等开发者文档
 | M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ⬜ |
 | M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ⬜ |
 | M8 | 双平台打包、AppImage、自动 Release、文档 | CI 绿；`v1.0.0` 发布且 HEAD==tag | ⬜ |
+
+## 6.1 M1 落地要点
+
+- `vw-core::ffbin`：显式/`IMAGEIO_FFMPEG_EXE`/自动三级解析；内置二进制经
+  DEFLATE 压缩后 `include_bytes!` 内嵌（Linux 168MB → 约 69MB，避免 rustc
+  release OOM），首启解包到 `directories` 缓存（流式解压 + 临时文件 + 原子
+  rename + sha256 校验 + 旧缓存清理）。
+- `vw-core::subproc`：所有 ffmpeg 调用统一入口，Windows 加
+  `CREATE_NO_WINDOW`；`CancelToken` 用 `AtomicBool` 并在取消时直接终止
+  子进程。
+- `vw-core::probe`：手写解析 `ffmpeg -i` 的 stderr，规则与 0.x 一致。
+- `vw-core::encoder`：rawvideo rgb24 读写、`-hwaccel auto` 首帧失败回退
+  软解、音频 copy → AAC 回退、进度回调、取消后先关闭 writer 再删临时文件。
+- `vw`：Windows 祖先链 `AttachConsole` + `SetStdHandle`；真实 `--selftest`
+  （内置 ffmpeg 可运行 → lavfi 0.5s 样片 → 编码 → 输出 >1000 字节且保留音轨）。
 
 ## 7. 发布不变量与流程
 
@@ -99,8 +115,8 @@ docs/            # 架构、发布等开发者文档
 | 风险 | 对策 |
 |---|---|
 | 文字渲染与 Pillow 不完全一致 | 只保证视觉等价；测试断言水印信号/质心，不比对逐字节 |
-| egui 中文输入法/字体 | M1 末做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
+| egui 中文输入法/字体 | M7 开始时做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
 | Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 不依赖真实窗口 |
-| 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；与旧版 93MB 对比 |
+| 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩内嵌后约 69MB，release 单文件约 67MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM，故采用压缩嵌入；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |

@@ -12,3 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 vw-core = { path = "../vw-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

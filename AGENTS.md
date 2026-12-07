@@ -11,7 +11,10 @@
 ## 当前状态（随里程碑更新）
 
 - M0 ✅ 工程骨架、GPL-3.0-or-later、规范与 CI。
-- M1–M8 ⬜ 见计划文件。实现中如与计划偏离，先更新计划再改代码。
+- M1 ✅ 内置 ffmpeg（BtbN GPL 静态 8.1.4，DEFLATE 压缩内嵌）、ffbin 解析、
+  probe、rawvideo 帧管道、音频合并、取消、Windows 控制台附加、真实
+  `--selftest`；详见 `docs/FFMPEG.md`。
+- M2–M8 ⬜ 见计划文件。实现中如与计划偏离，先更新计划再改代码。
 
 ## 环境与工具链
 
@@ -21,6 +24,12 @@
   `SSH_AUTH_SOCK=/run/user/1000/openssh_agent`。
 - 提交/tag 全部签名（GPG 主键 `D2E7DBACB6E233780954B2DEF09BEB5215872019`，已配置 `commit.gpgsign`/`tag.gpgsign`）；提交邮箱必须是
   `63698328+illagerCPR@users.noreply.github.com`。
+
+构建前先准备内置 ffmpeg（首次约 60MB 下载，之后跳过；Windows 约 200MB）：
+
+```bash
+scripts/fetch-ffmpeg.sh
+```
 
 常用命令：
 
@@ -40,7 +49,7 @@ crates/
 └─ vw-tui-shim/  # Windows 控制台垫片（bin: video-watermark-tui）
 assets/          # 图标、GUI 中文字体子集
 scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / build-appimage.sh
-docs/            # 开发者文档
+docs/            # 开发者文档（REWRITE_PLAN、FFMPEG 等）
 ```
 
 ## 协作约定

@@ -77,6 +77,8 @@ CI 会校验提交信息（PR 中执行 `scripts/check-commits.sh`）；合并�
 
 ## 六、代码规范
 
+- 构建前执行 `scripts/fetch-ffmpeg.sh` 准备内置 ffmpeg（固定版本 + sha256，见
+  `docs/FFMPEG.md`）；`vendor/ffmpeg/` 已 gitignore，不得提交。
 - 格式化：`cargo fmt --all`；CI 跑 `cargo fmt --all -- --check`。
 - Lint：`cargo clippy --workspace --all-targets -- -D warnings`，不得新增警告。
 - 文件头统一 `// SPDX-License-Identifier: GPL-3.0-or-later`。

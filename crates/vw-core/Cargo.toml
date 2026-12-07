@@ -7,3 +7,17 @@ license.workspace = true
 description = "VideoWatermark 引擎：配置、渲染、合成、编码、批量、ffmpeg 解析"
 
 [dependencies]
+thiserror.workspace = true
+sha2.workspace = true
+directories.workspace = true
+flate2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+flate2.workspace = true
