@@ -33,7 +33,11 @@
   主窗参数面板 + 预览纹理、导出进度 / 取消、批量窗口、硬件检测；复用 TUI 的
   `FormState` 与 M5 的 `batch`；11 个 headless GUI 用例 + Xvfb 软件 GL 实测渲染。
   Windows 实机待 M8 打包前后人工确认。
-- M8 ⬜ 见计划文件。实现中如与计划偏离，先更新计划再改代码。
+- M8 ✅ 双平台打包与自动 Release：`.github/workflows/release.yml`（tag `v*` 触发，
+  `workflow_dispatch` 仅验证构建）；Linux `tar.gz` + AppImage（appimagetool 1.9.1 +
+  type2-runtime 20251108 固定并校验 sha256）、Windows 主程序与 TUI 垫片（`winresource`
+  编入图标/版本信息）；发布说明由 git-cliff 生成并附 `SHA256SUMS.txt`。README 改为
+  用户向，新增 `docs/RELEASE.md`。V1.0.0 发布后 `main` 不再提交。
 
 ## 环境与工具链
 
@@ -57,6 +61,9 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 cargo build --release
+# 打包与产物自检（Linux）
+scripts/package-linux.sh
+./dist/VideoWatermark-linux-x86_64.AppImage --selftest
 ```
 
 ## 目录结构
@@ -68,8 +75,8 @@ crates/
 ├─ vw/           # 主程序：GUI/TUI/CLI/selftest/Windows 控制台附加（bin: video-watermark）
 └─ vw-tui-shim/  # Windows 控制台垫片（bin: video-watermark-tui）
 assets/          # 图标、GUI 中文字体子集
-scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / build-appimage.sh
-docs/            # 开发者文档（REWRITE_PLAN、FFMPEG 等）
+scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / package-linux.sh / build-appimage.sh
+docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
 ```
 
 ## 协作约定
@@ -91,9 +98,19 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG 等）
 - **egui 中文字体**：GUI 必须自带 OFL 中文字体子集或在启动时从系统字体加载，否则界面中文显示为方块。
 - **ratatui 锁 0.29**：0.30 要求 rustc 1.88，超出 workspace `rust-version = 1.85`；升级 MSRV 时再一并升。TUI 测试用 `TestBackend`，不要依赖真实终端。
 - **eframe 锁 0.32**：0.38 要求 rustc 1.95；GUI 测试用 `egui::Context::run`（不需要窗口）。Linux GUI 需要 OpenGL/EGL，本机 WSLg 的 EGL 初始化会失败，验证用 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1`。
+- **appimagetool 1.9.1 不内嵌 runtime**：内建下载器在本机会失败，必须预下载 type2-runtime
+  20251108 并用 `--runtime-file` 传入；两者都用 sha256 固定（`scripts/build-appimage.sh`）。
+  CI / 容器无 FUSE，运行 AppImage 用 `APPIMAGE_EXTRACT_AND_RUN=1`。
+- **Windows 资源**：`crates/vw/build.rs` 用 `winresource` 编入 `assets/icon.ico` 与
+  VERSIONINFO，只在 Windows 目标执行；版本信息字符串保持 ASCII，避免 rc.exe 编码问题。
+- **发布产物命名**：Windows 主程序 `VideoWatermark-windows-x86_64.exe`、垫片
+  `VideoWatermarkTUI-windows-x86_64.exe`，垫片已兼容带后缀的主程序名；发布工作流会
+  校验 tag 与 `Cargo.toml` 版本一致，`workflow_dispatch` 不创建 Release。
 
 ## 验证要求
 
 - 改动核心渲染/编码后：先跑单元测试，再跑端到端（生成样片 → 加水印 → probe/像素断言 → 音轨断言）。
 - 交付前：`fmt` + `clippy -D warnings` + 全量测试；涉及打包时跑 `--selftest`。
+- 发布前：本地跑 `scripts/package-linux.sh`，对 tar.gz 解包产物与 AppImage 各跑一次
+  `--selftest`；再用 `workflow_dispatch` 验证双平台构建（Windows 产物需人工验收）。
 - 功能变更必须同步 README（用户可见部分）与必要的 `docs/`。

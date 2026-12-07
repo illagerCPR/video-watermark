@@ -1,6 +1,6 @@
 # v1.0.0 Rust 重写计划
 
-> 状态：M1–M7 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码，批量，TUI，GUI），M8 待开始
+> 状态：M1–M8 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码，批量，TUI，GUI，双平台打包与自动 Release），v1.0.0 由 tag 触发自动 Release
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
 > 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
 
@@ -84,7 +84,7 @@ docs/            # 架构、发布等开发者文档
 | M5 | 批量（线程池、双级进度、取消） | 串/并/取消端到端 | ✅ |
 | M6 | TUI（表单/预览/导出/批量/检测） | TestBackend 全流程 + Windows 实机 | ✅ |
 | M7 | GUI（主窗/预览/进度/批量/设置） | headless 逻辑测试 + 实机验收 | ✅ |
-| M8 | 双平台打包、AppImage、自动 Release、文档 | CI 绿；`v1.0.0` 发布且 HEAD==tag | ⬜ |
+| M8 | 双平台打包、AppImage、自动 Release、文档 | CI 绿；`v1.0.0` 发布且 HEAD==tag | ✅ |
 
 ## 6.1 M1 落地要点
 
@@ -259,6 +259,33 @@ docs/            # 架构、发布等开发者文档
   （`egl: failed to create dri2 screen`），用 `Xvfb + 软件 GL` 验证；真实桌面
   （Windows / 带 GPU 的 Linux）留待 M8 打包前后人工确认。
 
+## 6.8 M8 落地要点
+
+- 发布工作流 `.github/workflows/release.yml`：`v*` tag 与 `workflow_dispatch` 双触发；
+  矩阵 `ubuntu-22.04` / `windows-latest`，各自下载固定 ffmpeg、`cargo build --release
+  --locked`、`--selftest`。tag 触发时先校验 tag 与 `Cargo.toml` 的
+  `[workspace.package].version` 一致。
+- Linux 打包：`scripts/package-linux.sh` 产出 `VideoWatermark-linux-x86_64.tar.gz`
+  （内含 `video-watermark`、`LICENSE`、`README.md`）与 AppImage，并对两者分别再跑一次
+  `--selftest`；Windows 按发布名收集主程序与 TUI 垫片。
+- AppImage：`scripts/build-appimage.sh` 生成 AppDir（主程序、AppRun、desktop 文件、
+  hicolor 16~256 图标、文档）；appimagetool 固定 **1.9.1**、runtime 固定
+  **type2-runtime 20251108**，两者下载后校验 sha256；无 FUSE 的环境用
+  `APPIMAGE_EXTRACT_AND_RUN=1` 运行。
+- Release 作业：汇总两平台产物 → `git cliff --latest` 生成发布说明 → 生成
+  `SHA256SUMS.txt` → 创建 GitHub Release；已存在同名 Release 时改为 `--clobber`
+  补传，便于失败后 Re-run。`workflow_dispatch` 只上传 Actions 产物，不创建 Release，
+  用于发版前验证双平台产物。
+- Windows：`crates/vw/build.rs` 用 `winresource` 把 `assets/icon.ico` 与 VERSIONINFO
+  编入 exe（仅在 Windows 目标执行）；TUI 垫片在 `VideoWatermark.exe` 之外也识别
+  `VideoWatermark-windows-x86_64.exe`，下载后无需改名即可与主程序同目录使用。
+- 文档：README 重写为用户向（下载/安装、三入口、参数、常见问题）；新增
+  `docs/RELEASE.md`（产物、工作流、人工验收清单、appimagetool/runtime 升级方法）；
+  CONTRIBUTING 的发布流程链接该文档。
+- 验证：本地 `scripts/package-linux.sh` 产物通过解包自检与 AppImage 自检；
+  `workflow_dispatch` 双平台构建绿；`v1.0.0` 发布后 `HEAD == v1.0.0` 且
+  `origin/main` 指向同一提交，Release 含四类产物与 `SHA256SUMS.txt`。
+
 ## 7. 发布不变量与流程
 
 1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
@@ -278,5 +305,6 @@ docs/            # 架构、发布等开发者文档
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩后约 69MB，release 单文件约 71MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM；即使压缩后，常量与引擎同 crate 仍会峰值 8GB+，故放入独立 `vw-ffmpeg-data` crate 并关闭 release 优化（实测峰值 0.42GB）；冷缓存首启约 1.2 秒 |
 | Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
 | TUI 在 Windows 真实终端的交互 | 与 Linux 共用 ratatui/crossterm 代码；CI 覆盖 TestBackend 与非交互退出；M8 打包前后请用户在 Windows 终端实测 |
-| 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag |
+| 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag；release 工作流对已存在的 Release 执行补传（clobber），可直接 Re-run |
+| AppImage 运行时依赖 | 用户环境需 FUSE（`libfuse2`）；无 FUSE 时文档给出 `--appimage-extract-and-run`；打包用 appimagetool 1.9.1 + 固定的 type2-runtime，避免内建下载器波动 |
 | 硬件编码器"名单有、设备没有" | 先 `-encoders` 名单过滤，再对每个候选做一次 0.4s 实测编码；结果按 ffmpeg 指纹缓存。`auto` 回退 libx264，显式指定不可用明确报错；真实 GPU 用例 `VW_TEST_GPU=1` 门控 |

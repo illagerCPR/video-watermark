@@ -73,6 +73,8 @@ CI 会校验提交信息（PR 中执行 `scripts/check-commits.sh`）；合并�
 5. CI 由 tag 触发：双平台构建 → 自检 → 打包 → 创建 GitHub Release（notes 由 git-cliff 生成）；
 6. 检查 Release 产物完整；**发布后不再向 `main` 提交**。若需修复，发下一个 patch 版本。
 
+产物清单、工作流细节、人工验收清单与故障处理见 [`docs/RELEASE.md`](docs/RELEASE.md)。
+
 `scripts/release.sh` 的最后一步会断言 `git describe --tags --exact-match HEAD` 与 `origin/main` 一致；这是本项目的硬性不变量。
 
 ## 六、代码规范
