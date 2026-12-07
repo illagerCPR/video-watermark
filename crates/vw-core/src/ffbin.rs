@@ -398,6 +398,13 @@ fn expand_tilde(raw: &str) -> PathBuf {
 
 /// 解包（或复用缓存）内置 ffmpeg，返回可执行文件路径。
 pub fn ensure_embedded_ffmpeg() -> Result<PathBuf, FfbinError> {
+    // 同一进程内（测试并行线程、GUI 的多个工作线程）只允许一个线程解包：
+    // 并发 rename + execve 会撞上 ETXTBSY（Text file busy）。
+    static ENSURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENSURE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
     if !embedded::EMBEDDED_PRESENT {
         return Err(FfbinError::EmbeddedUnavailable(format!(
             "构建时未内嵌 ffmpeg（{}）；请先执行 scripts/fetch-ffmpeg.sh 再重新构建",
@@ -577,7 +584,11 @@ fn cleanup_old_cache(dir: &Path, current: &Path) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if Some(&name) == current_name.as_ref() || Some(&name) == sidecar_name.as_ref() {
+        if Some(&name) == current_name.as_ref()
+            || Some(&name) == sidecar_name.as_ref()
+            // 其他进程正在解包的临时文件不要碰。
+            || name.to_string_lossy().ends_with(".tmp")
+        {
             continue;
         }
         let name_text = name.to_string_lossy();
