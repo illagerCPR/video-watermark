@@ -38,6 +38,15 @@ const STDERR_TAIL_CHARS: usize = 800;
 /// 合并/生成样片的超时（大文件合并可能较慢，给足余量）。
 const MERGE_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// 诊断开关：设置 `VW_PIPELINE_TRACE=1` 时把流水线各阶段打到 stderr。
+macro_rules! trace {
+    ($($arg:tt)*) => {
+        if std::env::var_os("VW_PIPELINE_TRACE").is_some() {
+            eprintln!("[vw-pipe] {}", format_args!($($arg)*));
+        }
+    };
+}
+
 /// 编码参数（默认值与 0.x 一致）。
 #[derive(Debug, Clone)]
 pub struct EncodeSettings {
@@ -190,6 +199,10 @@ pub fn process(
 
     let media = probe::probe(ffmpeg, input)?;
     let total = media.frames;
+    trace!(
+        "process: probe {}x{} frames={total}",
+        media.width, media.height
+    );
     if cancel.is_cancelled() {
         return Err(EncodeError::Cancelled { done: 0, total });
     }
@@ -213,6 +226,10 @@ pub fn process(
             }
         };
 
+    trace!(
+        "process: transcode start out={out_w}x{out_h} parallel={}",
+        settings.parallel
+    );
     let outcome = transcode(
         ffmpeg,
         input,
@@ -229,7 +246,9 @@ pub fn process(
         progress,
     );
     // writer 必须先关闭（ffmpeg 收尾），之后才能安全删除临时文件。
+    trace!("process: transcode done={outcome:?}, writer.finish start");
     let finish_result = writer.finish();
+    trace!("process: writer.finish done={finish_result:?}");
 
     match outcome {
         Ok(done) => {
@@ -326,6 +345,7 @@ fn transcode(
     )?;
 
     let workers = worker_count(settings.parallel);
+    trace!("transcode: reader opened state={state:?} workers={workers}");
     let outcome = if workers > 1 {
         run_pipelined(
             &mut reader,
@@ -357,7 +377,9 @@ fn transcode(
         )
     };
 
+    trace!("transcode: pipeline outcome={outcome:?}, reader.finish start");
     let finish_result = reader.finish().map_err(EncodeError::Read);
+    trace!("transcode: reader.finish done={finish_result:?}");
     match outcome {
         Ok(done) => {
             finish_result?;
@@ -469,24 +491,31 @@ fn run_pipelined(
     workers: usize,
 ) -> Result<u64, EncodeError> {
     let frame_len = frame_len(out_w, out_h)?;
+    trace!("pipeline: start workers={workers}");
     let (raw_tx, raw_rx) = bounded::<(u64, Vec<u8>)>(workers * 2);
     let (out_tx, out_rx) = bounded::<(u64, Vec<u8>)>(workers * 2);
     let worker_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let (read_error, cancelled, writer_result) = thread::scope(|scope| {
         let writer_handle = scope.spawn(|| -> (u64, Option<String>) {
+            trace!("writer: thread start");
             let mut pending: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
             let mut next = 0u64;
             let mut done = 0u64;
             while let Ok((sequence, bytes)) = out_rx.recv() {
+                if sequence < 3 {
+                    trace!("writer: recv seq={sequence}");
+                }
                 pending.insert(sequence, bytes);
                 while let Some(bytes) = pending.remove(&next) {
                     // 取消会立刻杀掉 ffmpeg；Windows 上向已死进程的同步管道写
                     // 可能永久阻塞，因此写入前必须检查取消标志。
                     if cancel.is_cancelled() {
+                        trace!("writer: cancel before write, done={done}");
                         return (done, None);
                     }
                     if let Err(message) = writer.write_frame(&bytes) {
+                        trace!("writer: write failed at done={done}: {message}");
                         return (done, Some(message));
                     }
                     done += 1;
@@ -496,6 +525,7 @@ fn run_pipelined(
                     next += 1;
                 }
             }
+            trace!("writer: out_rx closed, done={done}");
             (done, None)
         });
 
@@ -533,6 +563,7 @@ fn run_pipelined(
         }
         // 主线程不发帧，只保留 worker 的发送端。
         drop(out_tx);
+        trace!("pipeline: threads spawned");
 
         let mut state = initial_state;
         let mut frame = Some(initial_frame);
@@ -541,6 +572,7 @@ fn run_pipelined(
         let mut cancelled = false;
         loop {
             if cancel.is_cancelled() {
+                trace!("pipeline: producer saw cancel at seq={sequence}");
                 cancelled = true;
                 break;
             }
@@ -548,12 +580,14 @@ fn run_pipelined(
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(message) => {
+                    trace!("pipeline: producer read error at seq={sequence}: {message}");
                     read_error = Some(message.clone());
                     break;
                 }
             }
             let buffer = frame.take().unwrap_or_else(|| vec![0u8; frame_len]);
             if raw_tx.send((sequence, buffer)).is_err() {
+                trace!("pipeline: producer send failed at seq={sequence}");
                 // worker / 写线程已退出（过滤器或写盘出错），停止读帧。
                 break;
             }
@@ -563,7 +597,10 @@ fn run_pipelined(
             frame = Some(next);
         }
         drop(raw_tx);
-        (read_error, cancelled, writer_handle.join())
+        trace!("pipeline: producer end seq={sequence}, joining writer");
+        let joined = writer_handle.join();
+        trace!("pipeline: writer joined");
+        (read_error, cancelled, joined)
     });
 
     let (done, writer_error) = match writer_result {
@@ -776,8 +813,10 @@ impl RawFrameReader {
                 Err(self.exit_note.clone())
             };
         }
+        trace!("reader.finish: closing stdout, waiting child");
         self.stdout.take();
         let status = self.child.wait();
+        trace!("reader.finish: child waited, joining stderr");
         self.registration.take();
         self.finished = true;
         let stderr = self
@@ -898,8 +937,10 @@ impl RawFrameWriter {
         if self.finished {
             return Ok(());
         }
+        trace!("writer.finish: closing stdin, waiting child");
         self.stdin.take();
         let status = self.child.wait();
+        trace!("writer.finish: child waited, joining stderr");
         self.registration.take();
         self.finished = true;
         let stderr = self

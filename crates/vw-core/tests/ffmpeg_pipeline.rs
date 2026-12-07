@@ -148,7 +148,13 @@ fn cancel_midway_stops_and_cleans_temp_files() {
     let sample = dir.path().join("sample.mp4");
     let output = dir.path().join("output.mp4");
 
+    if std::env::var_os("VW_PIPELINE_TRACE").is_some() {
+        eprintln!("[vw-test] generating sample");
+    }
     encoder::generate_sample_video(&exe, &sample, (640, 360), 2.0, 30, true).expect("生成样片");
+    if std::env::var_os("VW_PIPELINE_TRACE").is_some() {
+        eprintln!("[vw-test] sample ready, process start");
+    }
 
     let token = CancelToken::new();
     let cancel_from_callback = token.clone();
@@ -172,6 +178,9 @@ fn cancel_midway_stops_and_cleans_temp_files() {
         &IdentityFilter,
     );
 
+    if std::env::var_os("VW_PIPELINE_TRACE").is_some() {
+        eprintln!("[vw-test] process returned: {result:?}");
+    }
     match result {
         Err(EncodeError::Cancelled { done, .. }) => assert!(done >= 2, "取消前的进度应保留"),
         other => panic!("应返回取消错误，实际：{other:?}"),
