@@ -350,3 +350,11 @@ fn installs_chinese_font_when_available() {
     let ctx = egui::Context::default();
     assert!(super::install_chinese_font(&ctx), "应能安装中文字体");
 }
+
+#[test]
+fn window_icon_has_expected_size() {
+    let icon = super::window_icon().expect("内置图标应可解码");
+    assert_eq!(icon.width, 256);
+    assert_eq!(icon.height, 256);
+    assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+}
