@@ -3,8 +3,8 @@
 //!
 //! 全项目的 ffmpeg（以及其他外部程序）必须经本模块启动，原因：
 //!
-//! - Windows 下 GUI 子系统程序直接 `Command::new("ffmpeg")` 会闪出控制台窗口，
-//!   这里统一加 `CREATE_NO_WINDOW`；
+//! - Windows 下直接 `Command::new("ffmpeg")` 可能闪出控制台窗口，这里统一加
+//!   `CREATE_NO_WINDOW`；
 //! - 统一超时、stdout/stderr 排空与中文错误信息；
 //! - 提供跨线程的取消令牌：`CancelToken::cancel()` 会立刻终止已登记的子进程，
 //!   使阻塞在管道读写上的编码流程能马上退出。
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Windows：新进程不创建控制台窗口（GUI 程序必需；其他平台无副作用）。
+/// Windows：新进程不创建控制台窗口（其他平台无副作用）。
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

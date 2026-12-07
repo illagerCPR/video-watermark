@@ -6,8 +6,7 @@
 
 | 平台 | 文件 | 说明 |
 |---|---|---|
-| Windows x86_64 | `VideoWatermark-windows-x86_64.exe` | 主程序（GUI / CLI / 自检） |
-| Windows x86_64 | `VideoWatermarkTUI-windows-x86_64.exe` | TUI 控制台垫片，与主程序同目录运行 |
+| Windows x86_64 | `VideoWatermark-windows-x86_64.exe` | 主程序（GUI / TUI / CLI / 自检） |
 | Linux x86_64 | `VideoWatermark-linux-x86_64.tar.gz` | 内含 `video-watermark`、`LICENSE`、`README.md`，解压即用 |
 | Linux x86_64 | `VideoWatermark-linux-x86_64.AppImage` | 解压即用的单文件；桌面运行需要 FUSE（否则 `--appimage-extract-and-run`） |
 | 全部 | `SHA256SUMS.txt` | 以上产物的 sha256 |
@@ -24,7 +23,7 @@ Linux 产物在 Ubuntu 22.04 上构建，glibc 下限 2.35。AppImage 由 `scrip
   2. `scripts/fetch-ffmpeg.sh --platform …` 下载并校验内置 FFmpeg；
   3. `cargo build --release --locked`；
   4. 打包自检 `--selftest`；
-  5. Linux：`scripts/package-linux.sh` 生成 tar.gz + AppImage，并分别解包 / 提取运行再次自检；Windows：按发布名收集主程序与 TUI 垫片。
+  5. Linux：`scripts/package-linux.sh` 生成 tar.gz + AppImage，并分别解包 / 提取运行再次自检；Windows：按发布名收集主程序。
 - **release 作业**（仅 tag 触发）：下载两个平台的产物 → `git-cliff --latest` 生成发布说明 → 生成 `SHA256SUMS.txt` → 创建 GitHub Release；已存在同名 Release 时（例如重跑）改为 `gh release upload --clobber` 补传。
 
 发布说明由 Conventional Commits 经 `cliff.toml` 生成，与 `CHANGELOG.md` 同一套配置。
@@ -66,8 +65,8 @@ Linux 产物在 Ubuntu 22.04 上构建，glibc 下限 2.35。AppImage 由 `scrip
 构建能通过自检，但 GUI / TUI 的真实交互仍需在目标系统上确认：
 
 - Windows（10 / 11）：
-  - 双击 `VideoWatermark-windows-x86_64.exe` 打开 GUI，检查中文显示、窗口/任务栏图标、未预览时也能看到「批量处理…」、预览、导出进度（含帧率）与取消；
-  - 在 cmd / PowerShell 中运行 `VideoWatermarkTUI-windows-x86_64.exe`，确认 TUI 独占键盘、`Ctrl+Q` 正常退出；
+  - 双击 `VideoWatermark-windows-x86_64.exe` 打开 GUI，检查中文显示、窗口/任务栏图标、未预览时也能看到「批量处理…」、预览、导出进度（含帧率）与取消；确认双击时只有一闪而过的控制台窗口；
+  - 在 cmd / PowerShell 中运行 `VideoWatermark-windows-x86_64.exe --tui`，确认 shell 会等待它、TUI 独占键盘、`Ctrl+Q` 正常退出；
   - TUI 里粘贴一条长路径（不丢字）、「文字内容」回车换行、鼠标滚轮与左键点击、退出后 shell 输入位置正常；
   - `VideoWatermark-windows-x86_64.exe --selftest` 返回 0。
 - Linux：

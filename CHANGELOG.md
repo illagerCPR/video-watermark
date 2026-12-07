@@ -4,6 +4,12 @@
 版本号遵循语义化版本（`vX.Y.Z`，发版即打 tag，不覆盖旧标签）。
 v0.5.7 及更早版本为 Python 实现（见 `old` 分支），历史条目保留原文。
 
+## [未发布]
+
+### 变更
+
+- **Windows 去掉 TUI 垫片**：主程序改回控制台子系统程序，cmd / PowerShell 会等待它退出，因此 `--tui` 能独占键盘，不再需要单独的 `VideoWatermarkTUI-windows-x86_64.exe` 启动器；双击打开 GUI 时会闪过一个控制台窗口，程序启动后立即 `FreeConsole` 关闭（从终端启动不影响 shell）。发布产物改为 Windows 单文件。
+
 ## [1.0.0] - 2026-12-07
 
 ### merge

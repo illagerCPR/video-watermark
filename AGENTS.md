@@ -36,7 +36,7 @@
   Windows 实机验收后补上运行时窗口/任务栏图标（eframe 默认 "e"）。
 - M8 ✅ 双平台打包与自动 Release：`.github/workflows/release.yml`（tag `v*` 触发，
   `workflow_dispatch` 仅验证构建）；Linux `tar.gz` + AppImage（appimagetool 1.9.1 +
-  type2-runtime 20251108 固定并校验 sha256）、Windows 主程序与 TUI 垫片（`winresource`
+  type2-runtime 20251108 固定并校验 sha256）、Windows 单文件主程序（`winresource`
   编入图标/版本信息）；发布说明由 git-cliff 生成并附 `SHA256SUMS.txt`。README 改为
   用户向，新增 `docs/RELEASE.md`。V1.0.0 发布后 `main` 不再提交。
 
@@ -73,8 +73,7 @@ scripts/package-linux.sh
 crates/
 ├─ vw-core/      # 引擎：config/trajectory/render/compositor/ffbin/encoder/hwaccel/batch/preview
 ├─ vw-ffmpeg-data/ # 内嵌 ffmpeg 的压缩字节（构建期生成，release 不优化）
-├─ vw/           # 主程序：GUI/TUI/CLI/selftest/Windows 控制台附加（bin: video-watermark）
-└─ vw-tui-shim/  # Windows 控制台垫片（bin: video-watermark-tui）
+├─ vw/           # 主程序：GUI/TUI/CLI/selftest/Windows 控制台释放（bin: video-watermark）
 assets/          # 图标、GUI 中文字体子集
 scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / package-linux.sh / build-appimage.sh
 docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
@@ -92,7 +91,7 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
 ## 已知陷阱
 
 - **`old` 分支推送会被 GH007 拦截**：历史提交作者是 `bgbgztmb@outlook.com`（GitHub 隐私保护会拒绝新 ref 的推送）。该分支已用 GitHub API 直接建 ref（提交对象本就在仓库中），**不要再尝试 `git push origin old`**；也不要为了绕过而改写历史。
-- **Windows 主程序是 GUI 子系统**：`println!` 默认无输出；CLI/TUI 模式必须先附加宿主控制台并重绑标准流（M1 实现，参考 0.x 的祖先链 `AttachConsole` 方案）。
+- **Windows 主程序是控制台子系统**：cmd / PowerShell 会等它退出，TUI 因此能独占键盘（不需要启动器垫片）。代价是双击 GUI 会闪过一下控制台窗口——无参数模式下 `main` 先调 `FreeConsole` 关掉它（`console.rs::detach_for_gui`，仅在控制台为本进程独占时释放，从终端启动不影响 shell）。
 - **子进程不得裸用 `Command`**：统一走 `subproc` 封装，Windows 下加 `CREATE_NO_WINDOW`，否则 GUI 会闪命令窗。
 - **测试确定性**：像素/编码测试固定 `hw_encoder=none`、`hw_decode=false`；GPU 测试用环境变量门控。
 - **ffmpeg 内嵌**：构建时下载固定版本并校验 sha256，运行时解包到缓存目录；不要在运行时联网下载。
@@ -112,8 +111,7 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
   批量统计看 `BatchSummary.frames/elapsed`。
 - **GUI 窗口图标**：eframe 默认图标是 "e"；窗口/任务栏需
   `ViewportBuilder::with_icon`（exe 文件图标由 winresource 提供，两回事）。
-- **发布产物命名**：Windows 主程序 `VideoWatermark-windows-x86_64.exe`、垫片
-  `VideoWatermarkTUI-windows-x86_64.exe`，垫片已兼容带后缀的主程序名；发布工作流会
+- **发布产物命名**：Windows 只有单文件 `VideoWatermark-windows-x86_64.exe`（无独立 TUI 垫片）；发布工作流会
   校验 tag 与 `Cargo.toml` 版本一致，`workflow_dispatch` 不创建 Release。
 
 ## 验证要求

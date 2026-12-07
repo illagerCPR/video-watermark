@@ -8,11 +8,10 @@
 //! - `--input` / `--output` 等：命令行（M3）
 //! - `--selftest`：打包自检（M1 起）
 //!
-//! Windows 下本程序是 GUI 子系统程序（双击不弹控制台）；CLI/TUI/自检模式
-//! 需先附加宿主控制台并重绑标准流（见 `console.rs`）。M1 尚未实现 GUI，
-//! 因此所有模式都尝试附加；M7 起无参数的 GUI 模式将跳过附加。
-
-#![cfg_attr(windows, windows_subsystem = "windows")]
+//! Windows 下本程序是**控制台子系统**程序：cmd / PowerShell 会等它退出，
+//! 因此 TUI 能独占键盘，无需额外的启动器垫片。代价是双击时会短暂出现一个
+//! 控制台窗口——GUI（无参数）模式一进入就 `FreeConsole` 把它关掉（见
+//! `console.rs`），只在启动瞬间闪一下。
 
 mod app;
 mod cli;
@@ -26,10 +25,9 @@ fn main() {
 
     #[cfg(windows)]
     {
-        if !console::attach_parent_console() {
-            // 双击启动且没有可附加的控制台：把输出指到 NUL，
-            // 避免 println! 因无效句柄 panic。
-            console::silence_stdio();
+        // 无参数即 GUI：双击启动时立刻脱离控制台，关掉那一闪而过的黑窗。
+        if args.is_empty() {
+            console::detach_for_gui();
         }
     }
 

@@ -3673,10 +3673,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vw-tui-shim"
-version = "1.0.0"
-
-[[package]]
 name = "walkdir"
 version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

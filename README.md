@@ -17,12 +17,11 @@
 
 | 文件 | 用途 |
 |---|---|
-| `VideoWatermark-windows-x86_64.exe` | 主程序：双击打开图形界面，也可在命令行里使用 CLI |
-| `VideoWatermarkTUI-windows-x86_64.exe` | 终端界面启动器（TUI 垫片） |
+| `VideoWatermark-windows-x86_64.exe` | 主程序：双击打开图形界面，也可在命令行里使用 TUI 与 CLI |
 
-把两个文件放在**同一目录**即可，无需改名。直接运行主程序进入 GUI；在 cmd / PowerShell 里运行 `VideoWatermarkTUI-windows-x86_64.exe` 进入 TUI。
+单文件即可，无需改名。直接双击进入 GUI；在 cmd / PowerShell 里用 `VideoWatermark-windows-x86_64.exe --tui` 进入终端界面。
 
-> 主程序是 GUI 子系统程序（双击不弹黑色控制台）。TUI 需要独占键盘，直接运行主程序的 `--tui` 会让 shell 不等待它退出、键盘输入被抢，所以请用上面的启动器。这是 Windows GUI 子系统的已知限制，无法在程序内绕过。
+> 主程序是控制台子系统程序，cmd / PowerShell 会等待它退出，因此 TUI 能独占键盘，**不需要额外的启动器**。代价是双击打开 GUI 时会闪过一个控制台窗口，程序启动后立即将其关闭；从终端启动 GUI 时不会关闭该终端（只是 shell 会等 GUI 退出后才返回提示符）。
 
 ### Linux（x86_64，glibc 2.35+）
 
