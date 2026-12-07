@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use vw_core::config::WatermarkConfig;
 use vw_core::encoder;
 use vw_core::ffbin;
@@ -569,4 +571,19 @@ fn mouse_wheel_moves_form_focus() {
     assert_eq!(app.focus, 1);
     app.handle_mouse(scroll(MouseEventKind::ScrollUp));
     assert_eq!(app.focus, 0);
+}
+
+#[test]
+fn mouse_click_focuses_field() {
+    let mut app = TuiApp::new(None);
+    // 先渲染一帧，让应用记录字段点击区域。
+    let _ = render_text(&app, 100, 40);
+    assert_eq!(app.focus, 0);
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: 3,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(app.focus, 1, "点击第二行应聚焦「输出视频」");
 }
