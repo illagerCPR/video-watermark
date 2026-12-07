@@ -47,6 +47,8 @@ echo "==> 更新版本号：$latest -> v$version"
 sed -i.bak '/^\[workspace\.package\]/,/^\[/ s/^version = ".*"$/version = "'"$version"'"/' Cargo.toml
 rm -f Cargo.toml.bak
 cargo check --workspace --quiet
+# 版本号变更后再跑一次测试：避免硬编码版本的用例在发布提交上才失败。
+cargo test --workspace --all-targets
 
 echo "==> 生成 CHANGELOG"
 git-cliff --tag "v$version" --unreleased --prepend CHANGELOG.md

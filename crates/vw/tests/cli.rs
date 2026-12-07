@@ -83,7 +83,12 @@ fn config_from_stdout(output: &Output) -> serde_json::Value {
 fn version_and_help_are_available() {
     let version = run(&["--version"]);
     assert!(version.status.success());
-    assert!(stdout(&version).contains("video-watermark 1.0.0"));
+    let expected = format!("video-watermark {}", env!("CARGO_PKG_VERSION"));
+    assert!(
+        stdout(&version).contains(&expected),
+        "版本输出：{}",
+        stdout(&version)
+    );
 
     let help = run(&["--help"]);
     assert!(help.status.success());
