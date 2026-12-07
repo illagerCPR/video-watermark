@@ -40,7 +40,7 @@
 | ffmpeg 二进制 | 构建期下载 + sha256 校验 + `include_bytes!` 内嵌，运行时解包 | imageio-ffmpeg 自带 |
 | 并发 | std threads + crossbeam-channel + rayon | threading/queue/进程池 |
 | 设置/缓存 | `directories` + JSON（原子写） | QSettings / APPDATA |
-| Windows 控制台 | `windows-sys`（AttachConsole 等） | ctypes |
+| Windows 控制台 | `windows-sys`（FreeConsole 等） | ctypes |
 | 变更日志 | git-cliff | 手写 |
 
 许可证核对：以上依赖均为 MIT/Apache/BSD/MPL；内嵌 ffmpeg 采用 GPL 构建，与本项目 GPL-3.0-or-later 兼容。
@@ -50,8 +50,7 @@
 ```
 crates/
 ├─ vw-core/      # 引擎：config/trajectory/render/compositor/ffbin/encoder/hwaccel/batch/preview
-├─ vw/           # 主程序：GUI / TUI / CLI / selftest / Windows 控制台附加
-└─ vw-tui-shim/  # Windows 控制台垫片（VideoWatermarkTUI.exe）
+├─ vw/           # 主程序：GUI / TUI / CLI / selftest / Windows 控制台释放
 assets/          # 图标、GUI 中文字体子集
 scripts/         # fetch-ffmpeg.sh / release.sh / check-commits.sh / build-appimage.sh
 docs/            # 架构、发布等开发者文档
@@ -63,7 +62,7 @@ docs/            # 架构、发布等开发者文档
 
 - 配置 JSON 字段名与语义（旧配置可直接加载）；
 - CLI 参数、`--set k=v`、`--print-config`、`--tui`、`--selftest`、退出码；
-- 产物文件名：`VideoWatermark-windows-x86_64.exe`、`VideoWatermarkTUI-windows-x86_64.exe`、`VideoWatermark-linux-x86_64.tar.gz`/`.AppImage`；
+- 产物文件名：`VideoWatermark-windows-x86_64.exe`、`VideoWatermark-linux-x86_64.tar.gz`/`.AppImage`；
 - 环境变量 `VIDEO_WATERMARK_FFMPEG`、`VIDEO_WATERMARK_FFBIN_DEBUG`、`VIDEO_WATERMARK_TUI_DEBUG`；
 - 硬件探测缓存路径与键格式、批量命名 `原名_水印.ext`、全部默认参数。
 
@@ -99,7 +98,8 @@ docs/            # 架构、发布等开发者文档
 - `vw-core::probe`：手写解析 `ffmpeg -i` 的 stderr，规则与 0.x 一致。
 - `vw-core::encoder`：rawvideo rgb24 读写、`-hwaccel auto` 首帧失败回退
   软解、音频 copy → AAC 回退、进度回调、取消后先关闭 writer 再删临时文件。
-- `vw`：Windows 祖先链 `AttachConsole` + `SetStdHandle`；真实 `--selftest`
+- `vw`：Windows 控制台子系统；GUI 模式 `FreeConsole` 释放控制台（双击仅闪一下），
+  真实 `--selftest`
   （内置 ffmpeg 可运行 → lavfi 0.5s 样片 → 编码 → 输出 >1000 字节且保留音轨）。
 
 ## 6.2 M2 落地要点
@@ -267,7 +267,7 @@ docs/            # 架构、发布等开发者文档
   `[workspace.package].version` 一致。
 - Linux 打包：`scripts/package-linux.sh` 产出 `VideoWatermark-linux-x86_64.tar.gz`
   （内含 `video-watermark`、`LICENSE`、`README.md`）与 AppImage，并对两者分别再跑一次
-  `--selftest`；Windows 按发布名收集主程序与 TUI 垫片。
+  `--selftest`；Windows 按发布名收集主程序。
 - AppImage：`scripts/build-appimage.sh` 生成 AppDir（主程序、AppRun、desktop 文件、
   hicolor 16~256 图标、文档）；appimagetool 固定 **1.9.1**、runtime 固定
   **type2-runtime 20251108**，两者下载后校验 sha256；无 FUSE 的环境用
@@ -277,8 +277,8 @@ docs/            # 架构、发布等开发者文档
   补传，便于失败后 Re-run。`workflow_dispatch` 只上传 Actions 产物，不创建 Release，
   用于发版前验证双平台产物。
 - Windows：`crates/vw/build.rs` 用 `winresource` 把 `assets/icon.ico` 与 VERSIONINFO
-  编入 exe（仅在 Windows 目标执行）；TUI 垫片在 `VideoWatermark.exe` 之外也识别
-  `VideoWatermark-windows-x86_64.exe`，下载后无需改名即可与主程序同目录使用。
+  编入 exe（仅在 Windows 目标执行）；主程序是控制台子系统程序，TUI 可直接由
+  cmd / PowerShell 启动并独占键盘，双击 GUI 闪过的控制台窗口由 `FreeConsole` 关闭。
 - 文档：README 重写为用户向（下载/安装、三入口、参数、常见问题）；新增
   `docs/RELEASE.md`（产物、工作流、人工验收清单、appimagetool/runtime 升级方法）；
   CONTRIBUTING 的发布流程链接该文档。
@@ -315,8 +315,9 @@ Windows 实机验收（M8 打包产物）发现的问题与处理：
 - **并行批量帧率离谱（如 1226802 帧/秒）**：多个文件交错上报进度，按"索引变化
   就重置计时"会把起始时间刷新到最近一次事件。改为按文件索引记录首次进度时间，
   且至少累计 0.5s 才显示速率；界面同时标出当前文件序号。
-- **已知限制（不修）**：Windows 直接运行主程序 `--tui` 仍会因 GUI 子系统导致
-  shell 不等待、键盘被抢，必须使用 `VideoWatermarkTUI` 垫片；README 已写明。
+- **已迁出（原已知限制）**：Windows 早期为 GUI 子系统程序，直接 `--tui` 会让 shell
+  不等待、键盘被抢，需 `VideoWatermarkTUI` 垫片；现改为主程序控制台子系统 + GUI 模式
+  启动时 `FreeConsole`，去掉垫片（双击 GUI 仅闪一下控制台窗口）。
 
 验证：新增 9 个 `vw` 单测（多行渲染/换行/粘贴/滚轮/窗口图标）与导出、批量的
 帧率断言；全量测试、fmt、clippy 通过后重新出双平台产物复测。
@@ -338,7 +339,7 @@ Windows 实机验收（M8 打包产物）发现的问题与处理：
 | egui 中文输入法/字体 | M7 开始时做 spike；GUI 内置 OFL 中文字体子集；失败则退 Slint（许可降为 GPL-3.0-only） |
 | Linux GUI 需要 OpenGL | 写入已知限制；TUI/CLI 不受影响；CI 只跑 headless（`egui::Context::run`）；本机验证用 Xvfb + `LIBGL_ALWAYS_SOFTWARE=1`（WSLg 的 EGL 不可用） |
 | 内嵌 ffmpeg 体积/首启解包 | 固定版本 + sha256 + 缓存复用；BtbN GPL 静态版 Linux ffmpeg 约 168MB，**DEFLATE 压缩后约 69MB，release 单文件约 71MB**。未压缩内嵌曾导致本机 9.5GB WSL 在 release codegen 时 OOM；即使压缩后，常量与引擎同 crate 仍会峰值 8GB+，故放入独立 `vw-ffmpeg-data` crate 并关闭 release 优化（实测峰值 0.42GB）；冷缓存首启约 1.2 秒 |
-| Windows 控制台附加/垫片 | 照搬 0.5.1/0.5.2 的祖先链 AttachConsole 方案，实机验证 |
+| Windows 控制台 | 主程序控制台子系统 + GUI 模式 `FreeConsole`（双击仅闪一下），去掉 TUI 垫片 |
 | TUI 在 Windows 真实终端的交互 | 与 Linux 共用 ratatui/crossterm 代码；CI 覆盖 TestBackend 与非交互退出；M8 打包前后请用户在 Windows 终端实测 |
 | 发布后 CI 失败 | 只能发下一个 patch 版本，禁止移动已推送 tag；release 工作流对已存在的 Release 执行补传（clobber），可直接 Re-run |
 | AppImage 运行时依赖 | 用户环境需 FUSE（`libfuse2`）；无 FUSE 时文档给出 `--appimage-extract-and-run`；打包用 appimagetool 1.9.1 + 固定的 type2-runtime，避免内建下载器波动 |

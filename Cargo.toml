@@ -7,7 +7,6 @@ members = [
     "crates/vw-core",
     "crates/vw-ffmpeg-data",
     "crates/vw",
-    "crates/vw-tui-shim",
 ]
 
 [workspace.package]
@@ -63,12 +62,11 @@ ratatui = "0.29"
 eframe = "0.32"
 # 并行帧流水线的有界通道（背压）
 crossbeam-channel = "0.5.17"
-# Windows 控制台附加、隐藏子进程窗口、终止子进程
+# Windows 控制台释放、隐藏子进程窗口、终止子进程
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
 ] }

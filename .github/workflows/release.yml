@@ -92,13 +92,12 @@ jobs:
           "$tmp/video-watermark" --selftest
           ./dist/VideoWatermark-linux-x86_64.AppImage --selftest
 
-      - name: 打包（Windows：主程序 + TUI 垫片）
+      - name: 打包（Windows：主程序）
         if: runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p dist
           cp target/release/video-watermark.exe dist/VideoWatermark-windows-x86_64.exe
-          cp target/release/video-watermark-tui.exe dist/VideoWatermarkTUI-windows-x86_64.exe
           ls -l dist
 
       - uses: actions/upload-artifact@v7
