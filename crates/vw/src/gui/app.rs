@@ -8,6 +8,7 @@
 //! 状态与渲染分离：交互只改 [`GuiApp`] 状态，[`GuiApp::ui`] 负责画。
 //! headless 测试用 `egui::Context::run` 驱动同一套 UI，不需要窗口。
 
+use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -83,8 +84,8 @@ impl ExportGui {
 
 /// 批量状态。
 pub struct BatchGui {
-    /// 当前文件的帧进度速率起点（切换文件时重置）。
-    frame_started: Instant,
+    /// 每个文件首次收到帧进度的时间（并行时多个文件交错上报）。
+    frame_started: HashMap<usize, Instant>,
     frame_index: Option<usize>,
     pub inputs: Vec<PathBuf>,
     pub selected: usize,
@@ -312,10 +313,11 @@ impl GuiApp {
             }
             Msg::BatchFrame { index, done, total } => {
                 if let Some(batch) = self.batch.as_mut() {
-                    if batch.frame_index != Some(index) {
-                        batch.frame_index = Some(index);
-                        batch.frame_started = Instant::now();
-                    }
+                    batch.frame_index = Some(index);
+                    batch
+                        .frame_started
+                        .entry(index)
+                        .or_insert_with(Instant::now);
                     batch.frame_done = done;
                     batch.frame_total = total;
                 }
@@ -625,7 +627,7 @@ impl GuiApp {
             file_done: 0,
             frame_done: 0,
             frame_total: 0,
-            frame_started: Instant::now(),
+            frame_started: HashMap::new(),
             frame_index: None,
             log: Vec::new(),
             summary: None,
@@ -705,6 +707,8 @@ impl GuiApp {
         batch.file_done = 0;
         batch.frame_done = 0;
         batch.frame_total = 0;
+        batch.frame_started.clear();
+        batch.frame_index = None;
         batch.summary = None;
         batch.push_log(format!(
             "开始处理 {total} 个文件…（并行 {parallel}）→ {}",
@@ -1317,6 +1321,9 @@ impl GuiApp {
                 .inner_margin(6.0)
                 .show(ui, |ui| {
                     ui.set_min_size(preview_area);
+                    // 限制预览框高度：否则占位文本会撑满整个中央面板，把下面的
+                    // 导出/批量按钮挤出可视区（没有预览时按钮"消失"）。
+                    ui.set_max_size(preview_area);
                     if let Some(preview) = &self.preview {
                         let w = preview.width.max(1) as f32;
                         let h = preview.height.max(1) as f32;
@@ -1514,14 +1521,22 @@ impl GuiApp {
                     batch.file_done,
                     batch.inputs.len()
                 )));
-                let seconds = batch.frame_started.elapsed().as_secs_f64();
-                let rate_hint = if batch.running && batch.frame_done > 0 && seconds > 0.0 {
+                let seconds = batch
+                    .frame_index
+                    .and_then(|index| batch.frame_started.get(&index))
+                    .map(|started| started.elapsed().as_secs_f64())
+                    .unwrap_or(0.0);
+                let rate_hint = if batch.running && batch.frame_done > 0 && seconds >= 0.5 {
                     format!("  ≈{:.1} 帧/秒", batch.frame_done as f64 / seconds)
                 } else {
                     String::new()
                 };
+                let file_label = batch
+                    .frame_index
+                    .map(|index| format!("文件 {} ", index + 1))
+                    .unwrap_or_default();
                 ui.add(egui::ProgressBar::new(frame_ratio).text(format!(
-                    "当前文件帧进度 {}/{}{rate_hint}",
+                    "{file_label}帧进度 {}/{}{rate_hint}",
                     batch.frame_done, batch.frame_total
                 )));
                 egui::ScrollArea::vertical()

@@ -9,13 +9,17 @@
 //! crossbeam 通道把 [`Msg`] 送回主循环；UI 线程只做 `try_recv` + 渲染，
 //! 不会被 ffmpeg 阻塞。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use ratatui::Frame;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -73,6 +77,18 @@ pub struct ExportState {
     started: Instant,
 }
 
+/// 渲染时记录的鼠标点击目标。
+#[derive(Debug, Clone, Copy)]
+enum ClickAction {
+    Focus(Field),
+    Cycle(Field),
+    Toggle(Field),
+    BatchFocus(BatchFocus),
+    BatchSelect(usize),
+    BatchStart,
+    BatchCancel,
+}
+
 /// 批量屏焦点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchFocus {
@@ -112,8 +128,8 @@ pub struct BatchState {
     pub frame_total: u64,
     pub log: Vec<String>,
     pub summary: Option<BatchSummary>,
-    /// 当前文件的帧进度速率起点（切换文件时重置）。
-    frame_started: Instant,
+    /// 每个文件首次收到帧进度的时间（并行时多个文件交错上报）。
+    frame_started: HashMap<usize, Instant>,
     frame_index: Option<usize>,
     pub cfg: WatermarkConfig,
     pub params: ExportParams,
@@ -137,7 +153,7 @@ impl BatchState {
             frame_total: 0,
             log: Vec::new(),
             summary: None,
-            frame_started: Instant::now(),
+            frame_started: HashMap::new(),
             frame_index: None,
             cfg,
             params,
@@ -205,6 +221,8 @@ pub struct TuiApp {
     pub quit: bool,
     pub ffmpeg: Result<FfbinInfo, String>,
     pub batch: Option<BatchState>,
+    /// 最近一帧渲染出的可点击区域（鼠标点击按此命中）。
+    clicks: RefCell<Vec<(Rect, ClickAction)>>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     cancel: Option<CancelToken>,
@@ -227,6 +245,7 @@ impl TuiApp {
             quit: false,
             ffmpeg,
             batch: None,
+            clicks: RefCell::new(Vec::new()),
             tx,
             rx,
             cancel: None,
@@ -376,6 +395,19 @@ impl TuiApp {
 
     /// 鼠标滚轮：主界面/JSON 滚动，批量列表移动选中项。
     pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            let action = self
+                .clicks
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(rect, _)| hit_rect(*rect, mouse.column, mouse.row))
+                .map(|(_, action)| *action);
+            if let Some(action) = action {
+                self.apply_click(action);
+            }
+            return;
+        }
         let delta = match mouse.kind {
             MouseEventKind::ScrollUp => -3isize,
             MouseEventKind::ScrollDown => 3isize,
@@ -392,6 +424,46 @@ impl TuiApp {
         {
             let max = batch.inputs.len() as isize - 1;
             batch.selected = (batch.selected as isize + delta).clamp(0, max) as usize;
+        }
+    }
+
+    fn click_action(field: Field) -> ClickAction {
+        match field.kind() {
+            form::FieldKind::Text | form::FieldKind::MultilineText => ClickAction::Focus(field),
+            form::FieldKind::Select => ClickAction::Cycle(field),
+            form::FieldKind::Checkbox => ClickAction::Toggle(field),
+        }
+    }
+
+    /// 执行鼠标点击对应的操作（与按键同一套状态变更）。
+    fn apply_click(&mut self, action: ClickAction) {
+        match action {
+            ClickAction::Focus(field) => self.focus = field_index(field),
+            ClickAction::Cycle(field) => {
+                self.focus = field_index(field);
+                self.form.cycle_select(field, 1);
+            }
+            ClickAction::Toggle(field) => {
+                self.focus = field_index(field);
+                self.form.toggle_bool(field);
+            }
+            ClickAction::BatchFocus(focus) => {
+                if let Some(batch) = self.batch.as_mut() {
+                    batch.focus = focus;
+                }
+            }
+            ClickAction::BatchSelect(index) => {
+                if let Some(batch) = self.batch.as_mut() {
+                    batch.selected = index;
+                    batch.focus = BatchFocus::List;
+                }
+            }
+            ClickAction::BatchStart => {
+                if self.batch.as_ref().is_some_and(|batch| !batch.running) {
+                    self.batch_start();
+                }
+            }
+            ClickAction::BatchCancel => self.batch_cancel(),
         }
     }
 
@@ -903,6 +975,8 @@ impl TuiApp {
             state.file_done = 0;
             state.frame_done = 0;
             state.frame_total = 0;
+            state.frame_started.clear();
+            state.frame_index = None;
             state.summary = None;
             state.push_log(format!(
                 "开始处理 {total} 个文件…（并行 {parallel}）→ {}",
@@ -1116,10 +1190,11 @@ impl TuiApp {
             }
             Msg::BatchFrame { index, done, total } => {
                 if let Some(batch) = self.batch.as_mut() {
-                    if batch.frame_index != Some(index) {
-                        batch.frame_index = Some(index);
-                        batch.frame_started = Instant::now();
-                    }
+                    batch.frame_index = Some(index);
+                    batch
+                        .frame_started
+                        .entry(index)
+                        .or_insert_with(Instant::now);
                     batch.frame_done = done;
                     batch.frame_total = total;
                 }
@@ -1178,6 +1253,7 @@ impl TuiApp {
     // ------------------------------------------------------------------
 
     pub fn render(&self, frame: &mut Frame) {
+        self.clicks.borrow_mut().clear();
         let area = frame.area();
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -1239,7 +1315,7 @@ impl TuiApp {
         let value_width = (area.width as usize).saturating_sub(label_width + 4);
 
         let mut all: Vec<Line> = Vec::new();
-        let mut field_rows: Vec<(Field, usize)> = Vec::new();
+        let mut field_rows: Vec<(Field, usize, usize)> = Vec::new();
         for item in &lines {
             match item {
                 form::FormLine::Header(title) => all.push(Line::from(Span::styled(
@@ -1249,20 +1325,18 @@ impl TuiApp {
                         .add_modifier(Modifier::BOLD),
                 ))),
                 form::FormLine::Field(field) => {
-                    field_rows.push((*field, all.len()));
-                    all.extend(self.field_lines(
-                        *field,
-                        *field == focus_field,
-                        label_width,
-                        value_width,
-                    ));
+                    let start = all.len();
+                    let field_lines =
+                        self.field_lines(*field, *field == focus_field, label_width, value_width);
+                    field_rows.push((*field, start, field_lines.len()));
+                    all.extend(field_lines);
                 }
             }
         }
         let focus_row = field_rows
             .iter()
-            .find(|(field, _)| *field == focus_field)
-            .map(|(_, row)| *row)
+            .find(|(field, _, _)| *field == focus_field)
+            .map(|(_, row, _)| *row)
             .unwrap_or(0);
 
         // 保证焦点字段可见；多行文字框展开后按实际行号滚动。
@@ -1273,6 +1347,23 @@ impl TuiApp {
         if body_height > 0 && focus_row >= scroll + body_height {
             scroll = focus_row + 1 - body_height;
         }
+
+        // 记录每个字段的可见点击区域（鼠标点击聚焦/切换）。
+        let mut clicks = self.clicks.borrow_mut();
+        for (field, start, height) in &field_rows {
+            let top = area.y as i32 + *start as i32 - scroll as i32;
+            let bottom = top + *height as i32;
+            let top = top.max(area.y as i32);
+            let bottom = bottom.min(area.y as i32 + area.height as i32);
+            if bottom > top {
+                clicks.push((
+                    Rect::new(area.x, top as u16, area.width, (bottom - top) as u16),
+                    Self::click_action(*field),
+                ));
+            }
+        }
+        drop(clicks);
+
         let rendered: Vec<Line> = all.into_iter().skip(scroll).take(body_height).collect();
         frame.render_widget(Paragraph::new(rendered), area);
     }
@@ -1548,6 +1639,13 @@ impl TuiApp {
             if focused {
                 line = line.style(Style::default().bg(FOCUS_STYLE_BG));
             }
+            let row = rows[0].y.saturating_add(lines.len() as u16);
+            if row < rows[0].y.saturating_add(rows[0].height) {
+                self.clicks.borrow_mut().push((
+                    Rect::new(rows[0].x, row, rows[0].width, 1),
+                    ClickAction::BatchSelect(index),
+                ));
+            }
             lines.push(line);
         }
         frame.render_widget(Paragraph::new(lines), rows[0]);
@@ -1602,6 +1700,46 @@ impl TuiApp {
             Span::styled("[取消 Esc]", field_style(BatchFocus::Cancel)),
         ]);
         field_lines.push(buttons);
+        {
+            let mut clicks = self.clicks.borrow_mut();
+            let width = rows[1].width;
+            let left = 18.min(width);
+            clicks.push((
+                Rect::new(rows[1].x, rows[1].y, width, 1),
+                ClickAction::BatchFocus(BatchFocus::Path),
+            ));
+            clicks.push((
+                Rect::new(rows[1].x, rows[1].y.saturating_add(1), width, 1),
+                ClickAction::BatchFocus(BatchFocus::OutDir),
+            ));
+            clicks.push((
+                Rect::new(rows[1].x, rows[1].y.saturating_add(2), left, 1),
+                ClickAction::BatchFocus(BatchFocus::Format),
+            ));
+            clicks.push((
+                Rect::new(
+                    rows[1].x.saturating_add(left),
+                    rows[1].y.saturating_add(2),
+                    width.saturating_sub(left),
+                    1,
+                ),
+                ClickAction::BatchFocus(BatchFocus::Parallel),
+            ));
+            let button_y = rows[1].y.saturating_add(3);
+            clicks.push((
+                Rect::new(rows[1].x, button_y, 14.min(width), 1),
+                ClickAction::BatchStart,
+            ));
+            clicks.push((
+                Rect::new(
+                    rows[1].x.saturating_add(14.min(width)),
+                    button_y,
+                    16.min(width.saturating_sub(14)),
+                    1,
+                ),
+                ClickAction::BatchCancel,
+            ));
+        }
         frame.render_widget(Paragraph::new(field_lines), rows[1]);
 
         let file_ratio = if batch.inputs.is_empty() {
@@ -1626,15 +1764,23 @@ impl TuiApp {
             )),
             bar_rows[0],
         );
-        let seconds = batch.frame_started.elapsed().as_secs_f64();
-        let rate_hint = if batch.running && batch.frame_done > 0 && seconds > 0.0 {
+        let seconds = batch
+            .frame_index
+            .and_then(|index| batch.frame_started.get(&index))
+            .map(|started| started.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        let rate_hint = if batch.running && batch.frame_done > 0 && seconds >= 0.5 {
             format!("  ≈{:.1} 帧/秒", batch.frame_done as f64 / seconds)
         } else {
             String::new()
         };
+        let file_label = batch
+            .frame_index
+            .map(|index| format!("文件 {} ", index + 1))
+            .unwrap_or_default();
         frame.render_widget(
             Gauge::default().ratio(frame_ratio).label(format!(
-                " 当前文件帧进度 {}/{}{rate_hint}",
+                " {file_label}帧进度 {}/{}{rate_hint}",
                 batch.frame_done, batch.frame_total
             )),
             bar_rows[1],
@@ -1707,4 +1853,18 @@ fn same_file(left: &Path, right: &Path) -> bool {
     let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
     let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
     left == right
+}
+
+fn hit_rect(rect: Rect, column: u16, row: u16) -> bool {
+    column >= rect.x
+        && column < rect.x.saturating_add(rect.width)
+        && row >= rect.y
+        && row < rect.y.saturating_add(rect.height)
+}
+
+fn field_index(field: Field) -> usize {
+    form::FIELDS
+        .iter()
+        .position(|candidate| *candidate == field)
+        .unwrap_or(0)
 }

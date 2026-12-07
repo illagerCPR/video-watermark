@@ -66,9 +66,9 @@ Linux 产物在 Ubuntu 22.04 上构建，glibc 下限 2.35。AppImage 由 `scrip
 构建能通过自检，但 GUI / TUI 的真实交互仍需在目标系统上确认：
 
 - Windows（10 / 11）：
-  - 双击 `VideoWatermark-windows-x86_64.exe` 打开 GUI，检查中文显示、窗口/任务栏图标、预览、导出进度（含帧率）与取消；
+  - 双击 `VideoWatermark-windows-x86_64.exe` 打开 GUI，检查中文显示、窗口/任务栏图标、未预览时也能看到「批量处理…」、预览、导出进度（含帧率）与取消；
   - 在 cmd / PowerShell 中运行 `VideoWatermarkTUI-windows-x86_64.exe`，确认 TUI 独占键盘、`Ctrl+Q` 正常退出；
-  - TUI 里粘贴一条长路径（不丢字）、「文字内容」回车换行、鼠标滚轮滚动、退出后 shell 输入位置正常；
+  - TUI 里粘贴一条长路径（不丢字）、「文字内容」回车换行、鼠标滚轮与左键点击、退出后 shell 输入位置正常；
   - `VideoWatermark-windows-x86_64.exe --selftest` 返回 0。
 - Linux：
   - tar.gz 解压后 GUI 能打开（有 OpenGL 的桌面），CLI 能导出；
