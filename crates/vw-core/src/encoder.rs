@@ -60,6 +60,8 @@ pub struct EncodeSettings {
     pub scale: f64,
     /// 帧流水线 worker 数：0 = 自动、1 = 串行、`N` = 指定。
     pub parallel: usize,
+    /// 编码器线程数；`None` 用编码器默认（测试可固定为 1 保证可复现）。
+    pub threads: Option<usize>,
 }
 
 impl Default for EncodeSettings {
@@ -74,6 +76,7 @@ impl Default for EncodeSettings {
             hw_codec: "h264".to_string(),
             scale: 1.0,
             parallel: 0,
+            threads: None,
         }
     }
 }
@@ -915,6 +918,11 @@ impl RawFrameWriter {
         // 软件编码是 `-crf/-preset`，硬件编码换成各自的等价参数（M4）。
         for param in codec_params {
             cmd.arg(param);
+        }
+        if codec.starts_with("libx264")
+            && let Some(threads) = settings.threads
+        {
+            cmd.arg("-threads").arg(threads.to_string());
         }
         cmd.arg("-pix_fmt")
             .arg(&settings.pix_fmt)

@@ -67,6 +67,8 @@ fn cpu_params(ffmpeg: &Path) -> BatchParams {
         hw_encoder: "none".to_string(),
         hw_codec: "h264".to_string(),
         hw_decode: false,
+        // 固定单线程编码，保证串/并输出可逐字节复现（生产默认 auto）。
+        threads: Some(1),
     }
 }
 

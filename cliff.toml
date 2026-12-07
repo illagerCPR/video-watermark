@@ -41,6 +41,7 @@ tag_pattern = "v[0-9]*"
 sort_commits = "newest"
 
 commit_parsers = [
+  { message = "^merge", skip = true },
   { message = "^chore\\(release\\)", skip = true },
   { message = "^feat", group = "新增" },
   { message = "^fix", group = "修复" },
