@@ -563,6 +563,9 @@ fn run_pipelined(
                 }
             });
         }
+        // 原始接收端不再使用（worker 各自持有克隆）；必须丢弃，否则 worker
+        // 全部退出后发送端仍不会断开，生产者会卡在 send 上。
+        drop(raw_rx);
         // 主线程不发帧，只保留 worker 的发送端。
         drop(out_tx);
         trace!("pipeline: threads spawned");
