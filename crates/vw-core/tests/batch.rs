@@ -236,11 +236,11 @@ fn parallel_batch_matches_serial_decoded_content() {
             "视频解码尺寸不一致：{}",
             serial_job.output.display()
         );
-        assert_eq!(
-            video_serial,
-            video_parallel,
-            "视频解码内容不一致：{}",
-            serial_job.output.display()
+        assert!(
+            video_serial == video_parallel,
+            "视频解码内容不一致：{}（{}）",
+            serial_job.output.display(),
+            diff_summary(&video_serial, &video_parallel)
         );
 
         let audio_serial = decode_audio(&ffmpeg, &serial_job.output);
@@ -312,6 +312,28 @@ fn decode_audio(ffmpeg: &Path, path: &Path) -> Vec<u8> {
         "-".into(),
     ];
     run_ffmpeg_stdout(ffmpeg, path, args)
+}
+
+/// 诊断用：报告长度、首个差异位置与差异字节占比。
+fn diff_summary(left: &[u8], right: &[u8]) -> String {
+    let first = left
+        .iter()
+        .zip(right)
+        .position(|(a, b)| a != b)
+        .unwrap_or(left.len().min(right.len()));
+    let count = left
+        .iter()
+        .zip(right)
+        .filter(|(a, b)| a != b)
+        .count();
+    format!(
+        "长度 {} vs {}，首个差异 @{}，差异 {} 字节（{:.3}%）",
+        left.len(),
+        right.len(),
+        first,
+        count,
+        count as f64 * 100.0 / left.len().max(1) as f64
+    )
 }
 
 fn run_ffmpeg_stdout(ffmpeg: &Path, path: &Path, args: Vec<std::ffi::OsString>) -> Vec<u8> {
