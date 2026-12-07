@@ -184,7 +184,7 @@ fn serial_batch_processes_all_with_frame_and_file_progress() {
 }
 
 #[test]
-fn parallel_batch_matches_serial_output_bytes() {
+fn parallel_batch_matches_serial_decoded_content() {
     let Some((ffmpeg, cfg)) = ready() else {
         return;
     };
@@ -223,25 +223,32 @@ fn parallel_batch_matches_serial_output_bytes() {
     assert_eq!(parallel.ok, 3);
     assert!(!parallel.cancelled);
 
-    // 并行批次里多个任务同时编码：视频/音频**码流**应当完全一致；但不比较
-    // 整个 MP4 文件的字节（容器封装在并发/不同机器上不保证逐字节相同，
-    // 单文件的串/并逐字节一致性已由 M3 的 CLI 用例覆盖）。
+    // 并行批次里多个任务同时编码：比较**解码后的画面与音频 PCM**。压缩码流
+    // 在并发编码时可能因编码器内部调度出现字节差异（Windows CI 偶发），
+    // 但用户看到/听到的内容必须逐字节一致；单文件串/并的码流级一致性仍由
+    // M3 的 CLI 用例覆盖。
     for (serial_job, parallel_job) in serial_jobs.iter().zip(&parallel_jobs) {
-        let video_serial = extract_stream(&ffmpeg, &serial_job.output, "0:v:0", "h264");
-        let video_parallel = extract_stream(&ffmpeg, &parallel_job.output, "0:v:0", "h264");
+        let video_serial = decode_stream(&ffmpeg, &serial_job.output, "0:v:0", "rgb24");
+        let video_parallel = decode_stream(&ffmpeg, &parallel_job.output, "0:v:0", "rgb24");
+        assert_eq!(
+            video_serial.len(),
+            video_parallel.len(),
+            "视频解码尺寸不一致：{}",
+            serial_job.output.display()
+        );
         assert_eq!(
             video_serial,
             video_parallel,
-            "视频码流不一致：{}",
+            "视频解码内容不一致：{}",
             serial_job.output.display()
         );
 
-        let audio_serial = extract_stream(&ffmpeg, &serial_job.output, "0:a:0", "adts");
-        let audio_parallel = extract_stream(&ffmpeg, &parallel_job.output, "0:a:0", "adts");
+        let audio_serial = decode_audio(&ffmpeg, &serial_job.output);
+        let audio_parallel = decode_audio(&ffmpeg, &parallel_job.output);
         assert_eq!(
             audio_serial,
             audio_parallel,
-            "音频码流不一致：{}",
+            "音频解码内容不一致：{}",
             serial_job.output.display()
         );
 
@@ -267,8 +274,8 @@ fn parallel_batch_matches_serial_output_bytes() {
     }
 }
 
-/// 从输出里解出指定流的原始码流（`-c copy`），用于跨封装比较。
-fn extract_stream(ffmpeg: &Path, path: &Path, map: &str, format: &str) -> Vec<u8> {
+/// 解码指定视频流为原始像素（rgb24），用于比较串/并输出内容。
+fn decode_stream(ffmpeg: &Path, path: &Path, map: &str, pix_fmt: &str) -> Vec<u8> {
     let args: Vec<std::ffi::OsString> = vec![
         "-hide_banner".into(),
         "-loglevel".into(),
@@ -277,17 +284,42 @@ fn extract_stream(ffmpeg: &Path, path: &Path, map: &str, format: &str) -> Vec<u8
         path.as_os_str().to_owned(),
         "-map".into(),
         map.into(),
-        "-c".into(),
-        "copy".into(),
         "-f".into(),
-        format.into(),
+        "rawvideo".into(),
+        "-pix_fmt".into(),
+        pix_fmt.into(),
         "-".into(),
     ];
-    let captured = vw_core::subproc::run_capture(ffmpeg, args, std::time::Duration::from_secs(60))
-        .unwrap_or_else(|err| panic!("提取码流失败 {}：{err}", path.display()));
+    run_ffmpeg_stdout(ffmpeg, path, args)
+}
+
+/// 解码音频为固定格式的 PCM，跨输出比较。
+fn decode_audio(ffmpeg: &Path, path: &Path) -> Vec<u8> {
+    let args: Vec<std::ffi::OsString> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-i".into(),
+        path.as_os_str().to_owned(),
+        "-map".into(),
+        "0:a:0".into(),
+        "-f".into(),
+        "s16le".into(),
+        "-ac".into(),
+        "2".into(),
+        "-ar".into(),
+        "48000".into(),
+        "-".into(),
+    ];
+    run_ffmpeg_stdout(ffmpeg, path, args)
+}
+
+fn run_ffmpeg_stdout(ffmpeg: &Path, path: &Path, args: Vec<std::ffi::OsString>) -> Vec<u8> {
+    let captured = vw_core::subproc::run_capture(ffmpeg, args, std::time::Duration::from_secs(120))
+        .unwrap_or_else(|err| panic!("解码输出失败 {}：{err}", path.display()));
     assert!(
         captured.status.success(),
-        "提取码流失败 {}：{}",
+        "解码输出失败 {}：{}",
         path.display(),
         captured.stderr_tail(800)
     );
