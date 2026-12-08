@@ -3628,7 +3628,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vw"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -3646,7 +3646,7 @@ dependencies = [
 
 [[package]]
 name = "vw-core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ab_glyph",
  "crossbeam-channel",
@@ -3666,7 +3666,7 @@ dependencies = [
 
 [[package]]
 name = "vw-ffmpeg-data"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "flate2",
  "sha2",
