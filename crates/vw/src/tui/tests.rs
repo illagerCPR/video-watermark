@@ -323,12 +323,28 @@ fn preview_flow_renders_frame_and_sketch() {
         unreachable!()
     };
     let frame_image = state.frame.as_ref().expect("F5 应生成视频帧");
-    assert!(frame_image.cols > 0 && frame_image.rows > 0);
+    assert!(frame_image.width > 0 && frame_image.height > 0);
+    assert_eq!(
+        frame_image.rgba.len(),
+        (frame_image.width * frame_image.height * 4) as usize
+    );
     assert!(state.sketch.is_some(), "F5 应同时生成轨迹示意");
 
     let text = render_text(&app, 110, 48);
     assert_contains(&text, "视频帧预览");
     assert!(text.contains('▀'), "预览应包含半块像素");
+
+    // 回归：终端不高时（常见 24~30 行），帧区不能被固定高度的轨迹区挤成
+    // 0 行——以前会表现为"只显示了轨迹"。
+    for (width, height) in [(80, 24), (100, 30), (110, 48)] {
+        let small = render_text(&app, width, height);
+        assert_contains(&small, "视频帧预览");
+        let blocks = small.chars().filter(|ch| *ch == '▀').count();
+        assert!(
+            blocks >= 200,
+            "{width}x{height} 下预览半块像素过少（{blocks}），帧可能被挤掉"
+        );
+    }
 
     app.handle_key(key(KeyCode::Esc));
     assert_eq!(app.screen, Screen::Main);

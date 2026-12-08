@@ -2,7 +2,7 @@
 
 > 状态：M1–M8 已完成（内置 ffmpeg/帧管道，配置兼容/字体/渲染/轨迹/合成/预览，CLI 全参数与并行流水线，硬件编解码，批量，TUI，GUI，双平台打包与自动 Release），v1.0.0 由 tag 触发自动 Release
 > 旧实现：`old` 分支（v0.5.7，Python，Unlicense）  
-> 目标分支：`rewrite`（完成后并入 `main` 并打 `v1.0.0`）
+> 开发分支：v1.0.0 期间为 `rewrite`（已并入 `main`，随后删除）；之后从 `main` 切 `fix/*`、`feat/*`，合回 `main` 即发版
 
 ## 1. 目标与约束
 
@@ -20,7 +20,7 @@
 | 入口范围 | **GUI + TUI + CLI 全保留** |
 | GUI 框架 | **egui/eframe**（MIT/Apache，与 GPL-3.0-or-later 无摩擦；需 OpenGL） |
 | ffmpeg | **内嵌** BtbN GPL 静态构建（8.1.4 / `autobuild-2026-12-06-12-40`），详见 `docs/FFMPEG.md` |
-| 分支 | `rewrite` 开发，发布时并入 `main` |
+| 分支 | 短期 `fix/*` / `feat/*`，合回 `main` 后发版（v1.0.0 的 `rewrite` 已删除） |
 | Linux 产物 | `tar.gz` + `AppImage` |
 | 预发布 | 不先发 rc；用 `workflow_dispatch` 验证构建 |
 | 旧 GUI 设置 | 不做 QSettings 迁移，文档说明 |
@@ -324,9 +324,9 @@ Windows 实机验收（M8 打包产物）发现的问题与处理：
 
 ## 7. 发布不变量与流程
 
-1. 所有开发在 `rewrite` 分支；`main` 保持 v0.5.7 不动。
-2. 发布前在 `rewrite` 上跑全量测试，并用 `workflow_dispatch` 验证双平台构建。
-3. `git switch main && git merge --no-ff rewrite`。
+1. 所有开发在 `fix/*` / `feat/*` 分支（v1.0.0 期间为 `rewrite`，现已删除）；`main` 只接受发布提交。
+2. 发布前在工作分支上跑全量测试，并用 `workflow_dispatch` 验证双平台构建。
+3. 合并回 `main`（`git switch main && git merge --no-ff <branch>`）。
 4. `scripts/release.sh 1.0.0`：更新 CHANGELOG（git-cliff）→ 改版本 → 提交 `chore(release): v1.0.0` → **签名 tag** → 推送。
 5. 校验 `git describe --tags --exact-match HEAD` == `v1.0.0`，且 `origin/main` 指向同一提交。
 6. CI 构建并创建 Release（notes 由 git-cliff 生成）。发布后不再提交 `main`。

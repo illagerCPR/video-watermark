@@ -39,6 +39,13 @@
   type2-runtime 20251108 固定并校验 sha256）、Windows 单文件主程序（`winresource`
   编入图标/版本信息）；发布说明由 git-cliff 生成并附 `SHA256SUMS.txt`。README 改为
   用户向，新增 `docs/RELEASE.md`。V1.0.0 发布后 `main` 不再提交。
+- v1.0.1/v1.0.2 ✅ 补丁版：版本测试读取 `CARGO_PKG_VERSION`、发布脚本改版本后复测、
+  批量等价用例固定编码器线程数（消除 Windows CI 偶发差异）。
+- v1.1.0 ✅ 去掉 Windows TUI 垫片，主程序改控制台子系统（GUI 模式 `FreeConsole`），
+  Windows 只发单文件主程序。
+- v1.1.1 ✅ 修 TUI 预览布局：帧与轨迹同屏时按可用高度分配，渲染时再缩放
+  （此前 F5 在低矮终端上只剩轨迹）；README 删除控制台子系统说明；文档去掉
+  `rewrite` 分支描述。
 
 ## 环境与工具链
 
@@ -107,6 +114,9 @@ docs/            # 开发者文档（REWRITE_PLAN、FFMPEG、RELEASE 等）
   成对关闭；退出时**不要** `MoveTo(0,0)`（会把光标挪离 shell 提示符，输入错位）。
 - **TUI 事件循环**：先 drain 已到达事件再绘制（20fps 节流）；一次只读一个事件会在
   长路径粘贴时丢字（尤其 oh-my-posh 等渲染较慢的提示符）。
+- **TUI 预览布局**：`PreviewState` 存原始 RGBA，渲染时才按当前区域 `preview::half_blocks`
+  缩放。不要在图与轨迹同屏时给某一块固定行数——终端只有 24~30 行时会把另一块挤成 0 行
+  （v1.1.0 的 F5 "只显示轨迹" 就是这么来的）。
 - **帧率字段**：`ProcessStats.fps` 是视频帧率；处理速度用 `processing_fps()`。
   批量统计看 `BatchSummary.frames/elapsed`。
 - **GUI 窗口图标**：eframe 默认图标是 "e"；窗口/任务栏需

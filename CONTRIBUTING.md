@@ -7,9 +7,10 @@
 | 分支 | 用途 | 规则 |
 |---|---|---|
 | `main` | 发布分支 | 只接受发布提交；HEAD 始终对应最新 tag |
-| `rewrite` | v1.0.0 重写开发 | 开发与 CI 验证在此进行；发布时并入 `main` |
-| `feat/*`、`fix/*` | 阶段性工作分支 | 从 `rewrite` 切出，完成后合回 |
+| `fix/*`、`feat/*` | 阶段性工作分支 | 从 `main` 切出，完成后合回 `main`，随下一个版本发布 |
 | `old` | 0.x Python 实现归档 | **只读**，不再修改 |
+
+`main` 只在发版时前进：功能/修复在 `fix/*`、`feat/*` 上完成并跑通 CI，合并回 `main` 后立即发版（`scripts/release.sh`），保持 `HEAD == 最新 tag`。v1.0.0 时期的 `rewrite` 长期开发分支已完成使命并删除。
 
 ## 二、提交规范（Conventional Commits 1.0.0）
 
@@ -66,9 +67,9 @@ CI 会校验提交信息（PR 中执行 `scripts/check-commits.sh`）；合并�
 
 ## 五、发布流程
 
-1. 在 `rewrite` 分支完成功能与测试，CI 全绿；
+1. 在 `fix/*` / `feat/*` 分支完成功能与测试，CI 全绿；
 2. 用 `workflow_dispatch` 手动触发构建工作流，验证双平台产物与自检；
-3. `git switch main && git merge --no-ff rewrite`；
+3. 合并回 `main`（`git switch main && git merge --no-ff fix/<name>`）；
 4. 运行 `scripts/release.sh <版本>`（自动完成：CHANGELOG、版本号、`cargo fmt`/`cargo test`、发布提交、签名 tag、推送、HEAD==tag 校验）；
 5. CI 由 tag 触发：双平台构建 → 自检 → 打包 → 创建 GitHub Release（notes 由 git-cliff 生成）；
 6. 检查 Release 产物完整；**发布后不再向 `main` 提交**。若需修复，发下一个 patch 版本。

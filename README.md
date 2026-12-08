@@ -21,8 +21,6 @@
 
 单文件即可，无需改名。直接双击进入 GUI；在 cmd / PowerShell 里用 `VideoWatermark-windows-x86_64.exe --tui` 进入终端界面。
 
-> 主程序是控制台子系统程序，cmd / PowerShell 会等待它退出，因此 TUI 能独占键盘，**不需要额外的启动器**。代价是双击打开 GUI 时会闪过一个控制台窗口，程序启动后立即将其关闭；从终端启动 GUI 时不会关闭该终端（只是 shell 会等 GUI 退出后才返回提示符）。
-
 ### Linux（x86_64，glibc 2.35+）
 
 **压缩包**（解压即用）：

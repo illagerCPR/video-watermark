@@ -32,13 +32,13 @@ Linux 产物在 Ubuntu 22.04 上构建，glibc 下限 2.35。AppImage 由 `scrip
 
 硬性不变量：`main` 的最终提交就是最新 tag 指向的提交；已推送的 tag 不可移动，需修复时发下一个 patch 版本。
 
-1. 在 `rewrite` 上完成开发，`fmt` / `clippy` / 全量测试通过，CI 全绿。
-2. 手动触发一次 release 工作流（选择 `rewrite`），确认双平台 build 均成功，并下载 Windows 产物做人工验收（见第 4 节）。
+1. 在 `fix/*` / `feat/*` 工作分支上完成开发，`fmt` / `clippy` / 全量测试通过，CI 全绿。
+2. 手动触发一次 release 工作流（选择该工作分支），确认双平台 build 均成功，并下载 Windows 产物做人工验收（见第 4 节）。
 3. 合并到 `main`（保留合并提交）：
 
    ```bash
    git switch main
-   git merge --no-ff rewrite
+   git merge --no-ff fix/<name>
    ```
 
 4. 在 `main` 上运行发布脚本（要求工作区干净、已安装 git-cliff）：

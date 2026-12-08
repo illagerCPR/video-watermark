@@ -36,7 +36,8 @@ use vw_core::subproc::CancelToken;
 
 use super::form::{self, ExportParams, Field, FormState};
 use super::input::{InputOutcome, TextInput};
-use super::preview::{self, HalfBlockImage};
+use super::preview::{self};
+use vw_core::preview::PreviewFrame;
 
 /// 屏幕。
 #[derive(Debug, Clone, PartialEq)]
@@ -58,12 +59,13 @@ pub enum PreviewKind {
     SketchOnly,
 }
 
-/// 预览屏数据。
+/// 预览屏数据。原始 RGBA 帧保留下来，渲染时按当前终端区域缩放成半块像素，
+/// 这样终端大小变化、或帧图与轨迹图同时显示时都不会被挤没。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewState {
     pub title: String,
-    pub frame: Option<HalfBlockImage>,
-    pub sketch: Option<HalfBlockImage>,
+    pub frame: Option<PreviewFrame>,
+    pub sketch: Option<PreviewFrame>,
 }
 
 /// 导出屏数据。
@@ -187,8 +189,8 @@ pub enum Msg {
         result: Result<ProcessStats, String>,
     },
     PreviewReady {
-        frame: Option<HalfBlockImage>,
-        sketch: Option<HalfBlockImage>,
+        frame: Option<PreviewFrame>,
+        sketch: Option<PreviewFrame>,
     },
     PreviewFailed(String),
     HardwareReady(String),
@@ -638,8 +640,8 @@ impl TuiApp {
         let path = PathBuf::from(&input);
         thread::spawn(move || {
             let frame = if kind == PreviewKind::FrameAndSketch {
-                match vw_core::preview::render_preview_frame(&ffmpeg, &path, &cfg, t, 160) {
-                    Ok(raw) => Some(preview::half_blocks(&raw, 78, 34)),
+                match vw_core::preview::render_preview_frame(&ffmpeg, &path, &cfg, t, 960) {
+                    Ok(raw) => Some(raw),
                     Err(err) => {
                         let _ = tx.send(Msg::PreviewFailed(format!("预览失败：{err}")));
                         return;
@@ -648,8 +650,8 @@ impl TuiApp {
             } else {
                 None
             };
-            let sketch = match vw_core::preview::sketch_trajectory(&cfg, 320, 180, 64) {
-                Ok(sketch) => Some(preview::half_blocks(&sketch, 78, 20)),
+            let sketch = match vw_core::preview::sketch_trajectory(&cfg, 640, 360, 64) {
+                Ok(sketch) => Some(sketch),
                 Err(err) => {
                     let _ = tx.send(Msg::PreviewFailed(format!("轨迹示意图失败：{err}")));
                     return;
@@ -1476,50 +1478,58 @@ impl TuiApp {
             .borders(ratatui::widgets::Borders::ALL);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-
-        let sections: Vec<Rect> = match (&state.frame, &state.sketch) {
-            (Some(_), Some(_)) => Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(1), Constraint::Length(22)])
-                .split(inner)
-                .to_vec(),
-            _ => vec![inner],
-        };
-
-        if let Some(image) = &state.frame {
-            let mut lines = Vec::new();
-            for row in 0..image.rows as usize {
-                let mut spans = Vec::new();
-                for col in 0..image.cols as usize {
-                    if let Some(cell) = image.cell(row, col) {
-                        spans.push(Span::styled("▀", Style::default().fg(cell.fg).bg(cell.bg)));
-                    }
-                }
-                lines.push(Line::from(spans));
-            }
-            frame.render_widget(Paragraph::new(lines), sections[0]);
+        if inner.width == 0 || inner.height == 0 {
+            return;
         }
 
-        if let Some(sketch) = &state.sketch {
-            let target = if state.frame.is_some() {
-                sections[1]
-            } else {
-                sections[0]
-            };
-            let mut lines = vec![Line::from(Span::styled(
-                " 移动轨迹示意",
-                Style::default().fg(Color::Cyan),
-            ))];
-            for row in 0..sketch.rows as usize {
-                let mut spans = Vec::new();
-                for col in 0..sketch.cols as usize {
-                    if let Some(cell) = sketch.cell(row, col) {
-                        spans.push(Span::styled("▀", Style::default().fg(cell.fg).bg(cell.bg)));
-                    }
+        // 帧与轨迹同时存在时垂直分配：轨迹占面板高度的 2/5（至少 6 行、并给
+        // 帧区留出至少 4 行），剩余给帧。以前轨迹固定占 22 行，终端不高时
+        // 会把帧挤成 0 行，看起来"只显示了轨迹"。
+        let (frame_area, sketch_area) = match (&state.frame, &state.sketch) {
+            (Some(_), Some(_)) => {
+                let wanted = (inner.height * 2 / 5)
+                    .max(6)
+                    .min(inner.height.saturating_sub(4));
+                let split = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Min(1), Constraint::Length(wanted)])
+                    .split(inner);
+                if split[0].height >= 3 {
+                    (Some(split[0]), Some(split[1]))
+                } else {
+                    (Some(inner), None)
                 }
-                lines.push(Line::from(spans));
             }
-            frame.render_widget(Paragraph::new(lines), target);
+            (Some(_), None) => (Some(inner), None),
+            (None, Some(_)) => (None, Some(inner)),
+            (None, None) => (None, None),
+        };
+
+        if let (Some(image), Some(area)) = (&state.frame, frame_area) {
+            frame.render_widget(preview_paragraph(image, area), area);
+        }
+
+        if let (Some(sketch), Some(area)) = (&state.sketch, sketch_area) {
+            // 轨迹图下方原本自带一行标题；区域够高时保留，避免挤压画面。
+            let reserve = if area.height >= 8 { 1 } else { 0 };
+            let body = Rect {
+                height: area.height.saturating_sub(reserve),
+                ..area
+            };
+            let rows = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(1), Constraint::Length(reserve)])
+                .split(area);
+            frame.render_widget(preview_paragraph(sketch, body), body);
+            if reserve > 0 {
+                frame.render_widget(
+                    Paragraph::new(Line::from(Span::styled(
+                        " 移动轨迹示意",
+                        Style::default().fg(Color::Cyan),
+                    ))),
+                    rows[1],
+                );
+            }
         }
     }
 
@@ -1854,6 +1864,26 @@ fn same_file(left: &Path, right: &Path) -> bool {
     let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
     let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
     left == right
+}
+
+/// 把预览帧按目标区域缩放成半块像素，拼成可渲染的多行文本。
+///
+/// 缩放发生在渲染时而非后台线程里：终端尺寸变化、帧与轨迹同时显示时，
+/// 每块区域都能拿到与自己高度匹配的像素，不会再出现"区域只有 0~1 行、
+/// 画面被整块裁掉"的情况。
+fn preview_paragraph(frame: &PreviewFrame, area: Rect) -> Paragraph<'static> {
+    let image = preview::half_blocks(frame, area.width, area.height);
+    let mut lines = Vec::with_capacity(image.rows as usize);
+    for row in 0..image.rows as usize {
+        let mut spans = Vec::with_capacity(image.cols as usize);
+        for col in 0..image.cols as usize {
+            if let Some(cell) = image.cell(row, col) {
+                spans.push(Span::styled("▀", Style::default().fg(cell.fg).bg(cell.bg)));
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    Paragraph::new(lines)
 }
 
 fn hit_rect(rect: Rect, column: u16, row: u16) -> bool {
